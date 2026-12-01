@@ -9,6 +9,9 @@ if [[ -n "${PMAL_SEED_DB:-}" ]]; then
   cp "$PMAL_SEED_DB" "$SEED_TARGET"
 fi
 [[ -f "$SEED_TARGET" ]] || echo "Aviso: sem banco-semente; o acervo pesquisável ficará vazio."
+cd "$ROOT/ui"
+npm ci --no-audit --no-fund
+npm run build
 cd "$ROOT/mcp"
 npm ci --no-audit --no-fund
 npm run build

@@ -8,8 +8,12 @@ on:
 
 jobs:
   test-python:
-    name: Testes Python (Runtime)
-    runs-on: ubuntu-latest
+    name: Testes Python (Runtime - ${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout do código
         uses: actions/checkout@v4
@@ -23,11 +27,46 @@ jobs:
         run: uv python install 3.12
 
       - name: Executar testes com pytest
-        run: uv run --project runtime pytest runtime/tests
+        run: uv run --project runtime pytest runtime/tests -v
+
+  test-ui:
+    name: Testes e Build da UI
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout do código
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      - name: Instalar dependências UI
+        working-directory: ui
+        run: npm ci
+
+      - name: Verificar tipos UI
+        working-directory: ui
+        run: npm run typecheck
+
+      - name: Executar testes UI
+        working-directory: ui
+        run: npm test
+
+      - name: Compilar bundles UI e verificar sincronia de ui/dist
+        run: |
+          npm --prefix ui run build
+          git diff --exit-code ui/dist
 
   test-node:
-    name: Testes Node (MCP Server)
-    runs-on: ubuntu-latest
+    name: Testes Node e E2E (MCP Server - ${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout do código
         uses: actions/checkout@v4
@@ -42,6 +81,9 @@ jobs:
       - name: Instalar uv (necessário para testes do MCP com core Python)
         uses: astral-sh/setup-uv@v5
 
+      - name: Configurar Python
+        run: uv python install 3.12
+
       - name: Instalar dependências MCP
         working-directory: mcp
         run: npm ci
@@ -50,6 +92,10 @@ jobs:
         working-directory: mcp
         run: npm run typecheck
 
-      - name: Executar testes com vitest
+      - name: Compilar MCP Server
+        working-directory: mcp
+        run: npm run build
+
+      - name: Executar testes com vitest (incluindo E2E stdio)
         working-directory: mcp
         run: npm test
