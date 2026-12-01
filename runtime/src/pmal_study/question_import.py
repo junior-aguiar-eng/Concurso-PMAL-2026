@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from hashlib import sha256
 import json
 import sqlite3
 from dataclasses import dataclass
@@ -252,8 +253,9 @@ def import_questions(path: Path, connection: sqlite3.Connection) -> ImportSummar
                     id, origin, year, cargo, number, discipline, topic_id,
                     statement, answer, rationale, status, relevance,
                     adaptation_note, validated_at,
-                    answer_key_source, answer_key_checked_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    answer_key_source, answer_key_checked_at,
+                    concept_key, content_hash
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     origin = excluded.origin,
                     year = excluded.year,
@@ -269,7 +271,9 @@ def import_questions(path: Path, connection: sqlite3.Connection) -> ImportSummar
                     adaptation_note = excluded.adaptation_note,
                     validated_at = excluded.validated_at,
                     answer_key_source = excluded.answer_key_source,
-                    answer_key_checked_at = excluded.answer_key_checked_at
+                    answer_key_checked_at = excluded.answer_key_checked_at,
+                    concept_key = coalesce(questions.concept_key, excluded.concept_key),
+                    content_hash = excluded.content_hash
                 """,
                 (
                     record["id"],
@@ -290,6 +294,8 @@ def import_questions(path: Path, connection: sqlite3.Connection) -> ImportSummar
                     else None,
                     record.get("answer_key_source"),
                     record.get("answer_key_checked_at"),
+                    f"legacy:{record['topic_id']}" if record.get("topic_id") else None,
+                    sha256(record["statement"].strip().encode("utf-8")).hexdigest(),
                 ),
             )
             connection.execute(

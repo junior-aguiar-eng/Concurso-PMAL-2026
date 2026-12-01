@@ -209,9 +209,13 @@ def _dispatch(
         if command == "refresh-corpus":
             configured_root = os.environ.get("PMAL_SOURCE_ROOT", "").strip()
             # Campo opcional não preenchido no Claude Desktop pode chegar como "${user_config...}".
-            if not configured_root or "${" in configured_root:
-                configured_root = str(project_root)
-            source_root = Path(configured_root).resolve()
+            has_configured = bool(configured_root and "${" not in configured_root)
+            source_root = Path(configured_root).resolve() if has_configured else project_root.resolve()
+            if not has_configured and not any(source_root.rglob("*.pdf")):
+                raise DomainError(
+                    "source_root_not_configured",
+                    "Configure a pasta dos PDFs (source_dir / PMAL_SOURCE_ROOT) nas configurações antes de atualizar o acervo.",
+                )
             tessdata = source_root / ".pmal-study" / "ocr" / "tessdata"
             return refresh_corpus(
                 source_root, connection,
@@ -239,7 +243,7 @@ def _dispatch(
         if command == "review-queue":
             return service.get_review_queue()
         if command == "export-canvas":
-            destination = project_root / ".pmal-study" / "exports" / "painel-pmal-oficial.md"
+            destination = database_path.parent / "exports" / "painel-pmal-oficial.md"
             return {
                 "markdown": write_canvas_summary(
                     connection, datetime.now(UTC), destination
