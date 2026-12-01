@@ -473,3 +473,78 @@ def test_end_session_devolve_ended_at_persistido(db_connection, frozen_now):
     clock["now"] = frozen_now + timedelta(minutes=5)
     second_end = service.end_session(session.id, "op-end-2")
     assert second_end["ended_at"] == first_end["ended_at"]
+
+
+def test_get_host_job_status_reseta_processing_expirado_para_pending_em_geracao_e_dissecacao(db_connection, frozen_now):
+    from pmal_study.generation import GenerationService
+
+    _seed_chunks(db_connection, frozen_now, ["leg.1"])
+    clock = {"now": frozen_now}
+    service = StudyService(db_connection, clock=lambda: clock["now"])
+    session = service.start_session("discipline", 30, ["legislacao_pmal"])
+
+    # 1. Geração
+    brief = GenerationService(db_connection, clock=lambda: clock["now"]).prepare(session.id)
+    gen_req = service.request_generation_job(brief.job_id)
+    service.claim_host_job(gen_req["request_id"])
+    assert service.get_host_job_status(gen_req["request_id"])["status"] == "processing"
+
+    # 2. Dissecação
+    q = db_connection.execute("SELECT id FROM questions WHERE status='validated' AND relevance='direct' LIMIT 1").fetchone()[0]
+    timed = service.start_session("timed", 30, None)
+    service.submit_answer(timed.id, q, "C", 2, attempt_id="att-diss-stale")
+    diss_req = service.request_dissection_job("att-diss-stale", "Por quê?", "req-diss-stale")
+    service.claim_host_job(diss_req["request_id"])
+    assert service.get_host_job_status(diss_req["request_id"])["status"] == "processing"
+
+    clock["now"] = frozen_now + timedelta(seconds=185)
+    assert service.get_host_job_status(gen_req["request_id"])["status"] == "pending"
+    assert service.get_host_job_status(diss_req["request_id"])["status"] == "pending"
+
+
+def test_fail_host_job_nao_sobrescreve_trabalho_ja_concluido(db_connection, frozen_now):
+    from pmal_study.generation import GenerationService
+
+    _seed_chunks(db_connection, frozen_now, ["leg.1"])
+    service = StudyService(db_connection, clock=lambda: frozen_now)
+    session = service.start_session("discipline", 30, ["legislacao_pmal"])
+    brief = GenerationService(db_connection, clock=lambda: frozen_now).prepare(session.id)
+    req = service.request_generation_job(brief.job_id)
+    service.claim_host_job(req["request_id"])
+    service.complete_generation_job(req["request_id"], _draft(brief.evidence[0].id, 1), model="teste")
+
+    with pytest.raises(DomainError) as exc:
+        service.fail_host_job(req["request_id"], "erro", "não pode sobrescrever")
+    assert exc.value.code == "host_job_closed"
+
+
+def test_commit_deduplica_evidence_links_repetidos(db_connection, frozen_now):
+    from pmal_study.generation import GenerationService
+
+    _seed_chunks(db_connection, frozen_now, ["leg.1"])
+    service = StudyService(db_connection, clock=lambda: frozen_now)
+    session = service.start_session("discipline", 30, ["legislacao_pmal"])
+    gen = GenerationService(db_connection, clock=lambda: frozen_now)
+    brief = gen.prepare(session.id)
+    draft = _draft(brief.evidence[0].id, 99)
+    draft["evidence_links"] = [
+        {"evidence_id": brief.evidence[0].id, "claim_key": "c1"},
+        {"evidence_id": brief.evidence[0].id, "claim_key": "c1"},
+    ]
+    q = gen.commit(brief.job_id, draft)
+    assert q.id
+
+
+def test_prepare_nao_repesca_conceito_cancelado_na_mesma_sessao(db_connection, frozen_now):
+    from pmal_study.generation import GenerationService
+
+    _seed_chunks(db_connection, frozen_now, ["leg.1", "leg.2"])
+    service = StudyService(db_connection, clock=lambda: frozen_now)
+    session = service.start_session("discipline", 30, ["legislacao_pmal"])
+    gen = GenerationService(db_connection, clock=lambda: frozen_now)
+    first = gen.prepare(session.id, 1)
+    req = service.request_generation_job(first.job_id)
+    service.fail_host_job(req["request_id"], "insufficient_evidence", "Sem evidência suficiente.")
+
+    second = gen.prepare(session.id, 1)
+    assert second.concept_key != first.concept_key

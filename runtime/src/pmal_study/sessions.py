@@ -30,7 +30,7 @@ from pmal_study.scheduler import (
 
 
 # Após este tempo sem progresso, um trabalho em processamento volta à fila (turno do modelo interrompido).
-HOST_JOB_STALE_SECONDS = 600
+HOST_JOB_STALE_SECONDS = 180
 
 _MODES = {"diagnostic", "timed", "discipline", "review", "mixed_mock"}
 _ORIGIN_LABELS = {
@@ -308,6 +308,16 @@ class StudyService:
             value["error"] = {"code": row[4], "message": row[5]}
         return value
 
+    def _recover_if_stale(self, row: tuple) -> dict[str, object]:
+        """Se um trabalho em processing expirou, devolve-o para pending."""
+        if row[2] == "processing" and self._is_stale(row[6]):
+            self.connection.execute(
+                "UPDATE host_jobs SET status = 'pending', updated_at = ? WHERE id = ? AND status = 'processing'",
+                (self._now().isoformat(), row[0]),
+            )
+            return {"request_id": row[0], "kind": row[1], "status": "pending"}
+        return self._host_job_public(row[:6])
+
     def request_generation_job(self, generation_job_id: str) -> dict[str, object]:
         if not self.connection.execute(
             "SELECT 1 FROM generation_jobs WHERE id = ? AND status = 'prepared'",
@@ -320,14 +330,7 @@ class StudyService:
             (generation_job_id,),
         ).fetchone()
         if existing:
-            if existing[2] == "processing" and self._is_stale(existing[6]):
-                # O turno do modelo foi interrompido: devolve o trabalho à fila para o painel reenviá-lo.
-                self.connection.execute(
-                    "UPDATE host_jobs SET status = 'pending', updated_at = ? WHERE id = ?",
-                    (self._now().isoformat(), existing[0]),
-                )
-                return {"request_id": existing[0], "kind": existing[1], "status": "pending"}
-            return self._host_job_public(existing[:6])
+            return self._recover_if_stale(existing)
         request_id = str(uuid.uuid4())
         now = self._now().isoformat()
         payload_hash = hashlib.sha256(generation_job_id.encode("utf-8")).hexdigest()
@@ -354,14 +357,14 @@ class StudyService:
             json.dumps(request, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
         ).hexdigest()
         existing = self.connection.execute(
-            "SELECT id, kind, status, result_json, error_code, error_message, payload_hash "
+            "SELECT id, kind, status, result_json, error_code, error_message, updated_at, payload_hash "
             "FROM host_jobs WHERE id = ?",
             (request_id,),
         ).fetchone()
         if existing:
-            if existing[6] != payload_hash:
+            if existing[7] != payload_hash:
                 raise DomainError("idempotency_conflict", "A repetição diverge da solicitação original.")
-            return self._host_job_public(existing[:6])
+            return self._recover_if_stale(existing[:7])
         now = self._now().isoformat()
         with transaction(self.connection):
             self.connection.execute(
@@ -373,13 +376,13 @@ class StudyService:
 
     def get_host_job_status(self, request_id: str) -> dict[str, object]:
         row = self.connection.execute(
-            "SELECT id, kind, status, result_json, error_code, error_message "
+            "SELECT id, kind, status, result_json, error_code, error_message, updated_at "
             "FROM host_jobs WHERE id = ?",
             (request_id,),
         ).fetchone()
         if row is None:
             raise DomainError("host_job_not_found", "Trabalho interno não localizado.")
-        return self._host_job_public(row)
+        return self._recover_if_stale(row)
 
     def claim_host_job(self, request_id: str) -> dict[str, object]:
         row = self.connection.execute(
@@ -392,7 +395,7 @@ class StudyService:
         if row[4] in {"completed", "failed"}:
             raise DomainError("host_job_closed", "O trabalho interno já foi encerrado.")
         self.connection.execute(
-            "UPDATE host_jobs SET status = 'processing', updated_at = ? WHERE id = ? AND status = 'pending'",
+            "UPDATE host_jobs SET status = 'processing', updated_at = ? WHERE id = ? AND status IN ('pending', 'processing')",
             (self._now().isoformat(), request_id),
         )
         if row[0] == "question_generation":
@@ -456,56 +459,65 @@ class StudyService:
         self, request_id: str, draft: dict[str, object], model: str,
     ) -> dict[str, object]:
         row = self.connection.execute(
-            "SELECT generation_job_id, kind FROM host_jobs WHERE id = ?", (request_id,)
+            "SELECT generation_job_id, kind, status FROM host_jobs WHERE id = ?", (request_id,)
         ).fetchone()
         if row is None or row[1] != "question_generation":
             raise DomainError("wrong_host_job_kind", "O trabalho não é de geração de questão.")
-        question = self.commit_generated_question(row[0], draft)
-        result = self._json_value(question)
-        now = self._now().isoformat()
-        self.connection.execute(
-            "UPDATE host_jobs SET status = 'completed', result_json = ?, error_code = NULL, "
-            "error_message = NULL, updated_at = ? WHERE id = ?",
-            (json.dumps(result, ensure_ascii=False, separators=(",", ":")), now, request_id),
-        )
+        if row[2] == "failed":
+            raise DomainError("host_job_closed", "O trabalho interno já foi encerrado com falha.")
+        with transaction(self.connection):
+            question = self.commit_generated_question(row[0], draft)
+            result = self._json_value(question)
+            now = self._now().isoformat()
+            self.connection.execute(
+                "UPDATE host_jobs SET status = 'completed', result_json = ?, error_code = NULL, "
+                "error_message = NULL, updated_at = ? WHERE id = ?",
+                (json.dumps(result, ensure_ascii=False, separators=(",", ":")), now, request_id),
+            )
         return self.get_host_job_status(request_id)
 
     def complete_dissection_job(
         self, request_id: str, assistant_message: str, model: str,
     ) -> dict[str, object]:
         row = self.connection.execute(
-            "SELECT attempt_id, user_message, kind FROM host_jobs WHERE id = ?", (request_id,)
+            "SELECT attempt_id, user_message, kind, status FROM host_jobs WHERE id = ?", (request_id,)
         ).fetchone()
         if row is None or row[2] != "dissection":
             raise DomainError("wrong_host_job_kind", "O trabalho não é de dissecação.")
-        exchange = self.record_dissection_exchange(
-            row[0], request_id, row[1], assistant_message, model,
-        )
-        now = self._now().isoformat()
-        self.connection.execute(
-            "UPDATE host_jobs SET status = 'completed', result_json = ?, error_code = NULL, "
-            "error_message = NULL, updated_at = ? WHERE id = ?",
-            (json.dumps(exchange, ensure_ascii=False, separators=(",", ":")), now, request_id),
-        )
+        if row[3] == "failed":
+            raise DomainError("host_job_closed", "O trabalho interno já foi encerrado com falha.")
+        with transaction(self.connection):
+            exchange = self.record_dissection_exchange(
+                row[0], request_id, row[1], assistant_message, model,
+            )
+            now = self._now().isoformat()
+            self.connection.execute(
+                "UPDATE host_jobs SET status = 'completed', result_json = ?, error_code = NULL, "
+                "error_message = NULL, updated_at = ? WHERE id = ?",
+                (json.dumps(exchange, ensure_ascii=False, separators=(",", ":")), now, request_id),
+            )
         return self.get_host_job_status(request_id)
 
     def fail_host_job(self, request_id: str, code: str, message: str) -> dict[str, object]:
         row = self.connection.execute(
-            "SELECT generation_job_id FROM host_jobs WHERE id = ?", (request_id,)
+            "SELECT generation_job_id, status FROM host_jobs WHERE id = ?", (request_id,)
         ).fetchone()
         if row is None:
             raise DomainError("host_job_not_found", "Trabalho interno não localizado.")
-        self.connection.execute(
-            "UPDATE host_jobs SET status = 'failed', error_code = ?, error_message = ?, updated_at = ? "
-            "WHERE id = ?",
-            (code, message, self._now().isoformat(), request_id),
-        )
-        if row[0]:
-            # Sem isto o item falho seria reapresentado indefinidamente; cancelado, o próximo lote é preparado do zero.
+        if row[1] == "completed":
+            raise DomainError("host_job_closed", "O trabalho interno já foi concluído.")
+        with transaction(self.connection):
             self.connection.execute(
-                "UPDATE generation_jobs SET status = 'cancelled' WHERE id = ? AND status = 'prepared'",
-                (row[0],),
+                "UPDATE host_jobs SET status = 'failed', error_code = ?, error_message = ?, updated_at = ? "
+                "WHERE id = ?",
+                (code, message, self._now().isoformat(), request_id),
             )
+            if row[0]:
+                # Sem isto o item falho seria reapresentado indefinidamente; cancelado, o próximo lote é preparado do zero.
+                self.connection.execute(
+                    "UPDATE generation_jobs SET status = 'cancelled' WHERE id = ? AND status = 'prepared'",
+                    (row[0],),
+                )
         return self.get_host_job_status(request_id)
 
     def _session_payload(self, session_id: str) -> dict[str, object]:
@@ -605,7 +617,10 @@ class StudyService:
                 "dashboard": self.get_dashboard(),
             }
 
-        return self._idempotent(operation_id, "open_study_panel", request, open_or_resume) if operation_id else open_or_resume()
+        if operation_id:
+            return self._idempotent(operation_id, "open_study_panel", request, open_or_resume)
+        with transaction(self.connection):
+            return open_or_resume()
 
     def prefetch_next_item(self, session_id: str, current_question_id: str) -> PreparedItem:
         mode, _, disciplines, _ = self._require_open_session(session_id)

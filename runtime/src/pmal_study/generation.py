@@ -13,7 +13,6 @@ from typing import Any, Callable
 
 from pmal_study.db import transaction
 from pmal_study.evidence import search_evidence
-from pmal_study.models import Discipline
 from pmal_study.models import (
     Discipline,
     EvidenceRef,
@@ -226,9 +225,28 @@ class GenerationService:
             """,
             target_parameters,
         ).fetchall()
+        failed_concepts = {
+            row[0] for row in self.connection.execute(
+                "SELECT DISTINCT concept_key FROM generation_jobs "
+                "WHERE session_id = ? AND status IN ('cancelled', 'rejected')",
+                (session_id,),
+            )
+        }
+        answered_in_session = {
+            row[0] for row in self.connection.execute(
+                "SELECT DISTINCT q.concept_key FROM attempt_events AS a "
+                "JOIN questions AS q ON q.id = a.question_id "
+                "WHERE a.session_id = ? AND q.concept_key IS NOT NULL",
+                (session_id,),
+            )
+        }
+        ordered_targets = sorted(
+            (t for t in targets if t[3] not in failed_concepts),
+            key=lambda t: (t[3] in answered_in_session,),
+        )
         selected: list[tuple[Any, tuple[EvidenceRef, ...]]] = []
         seen_concepts: set[str] = set()
-        for target in targets:
+        for target in ordered_targets:
             if target[3] in seen_concepts:
                 continue
             evidence = search_evidence(
@@ -433,8 +451,13 @@ class GenerationService:
                     draft.trap, draft.distinction,
                 ),
             )
+            seen_evidence_keys: set[tuple[str, str]] = set()
             for link in draft.evidence_links:
                 evidence = evidence_by_id[link["evidence_id"]]
+                dedupe_key = (link["claim_key"], evidence.sha256)
+                if dedupe_key in seen_evidence_keys:
+                    continue
+                seen_evidence_keys.add(dedupe_key)
                 self.connection.execute(
                     """
                     INSERT INTO question_evidence(
