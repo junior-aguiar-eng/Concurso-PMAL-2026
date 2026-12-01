@@ -161,18 +161,29 @@ def _seed_report(path: Path) -> dict[str, object]:
         official = connection.execute(
             f"SELECT count(*) FROM source_chunks WHERE authority IN ({marks})", OFFICIAL
         ).fetchone()[0]
-        empty = [
+        # Avalia apenas tópicos-folha (exclui contêineres cujos filhos detêm os trechos)
+        # e trata o título guarda-chuva dppm.12 como coberto quando dppm.13 ou dppm.14 têm trechos.
+        covered_topics = {
             row[0] for row in connection.execute(
-                f"""
-                SELECT topic.id FROM syllabus_topics AS topic
-                WHERE topic.parent_id IS NOT NULL AND topic.depth = 1 AND NOT EXISTS (
-                    SELECT 1 FROM source_chunks AS chunk
-                    WHERE chunk.topic_id = topic.id AND chunk.authority IN ({marks}))
-                ORDER BY topic.id
-                """,
+                f"SELECT DISTINCT topic_id FROM source_chunks WHERE topic_id IS NOT NULL AND authority IN ({marks})",
                 OFFICIAL,
             )
+        }
+        if "dppm.13" in covered_topics or any(t == "dppm.14" or t.startswith("dppm.14.") for t in covered_topics):
+            covered_topics.add("dppm.12")
+        leaf_topics = [
+            row[0] for row in connection.execute(
+                """
+                SELECT topic.id FROM syllabus_topics AS topic
+                WHERE topic.parent_id IS NOT NULL
+                  AND NOT EXISTS (
+                      SELECT 1 FROM syllabus_topics AS child WHERE child.parent_id = topic.id
+                  )
+                ORDER BY topic.id
+                """
+            )
         ]
+        empty = [topic_id for topic_id in leaf_topics if topic_id not in covered_topics]
         attempts = connection.execute("SELECT count(*) FROM attempt_events").fetchone()[0]
     return {"trechos_normativos": official, "tentativas_embutidas": attempts, "topicos_sem_norma": empty}
 
