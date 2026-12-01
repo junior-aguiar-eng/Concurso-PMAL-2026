@@ -2,7 +2,7 @@
   "manifest_version": "0.2",
   "name": "treinador-pmal-oficial",
   "display_name": "Treinador PMAL Oficial",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Tutor adaptativo com questões Cebraspe inéditas geradas a partir do seu acervo e revisão espaçada para Oficial da PMAL.",
   "long_description": "Ambiente de estudo interativo com questões C/E oficiais e inéditas (geradas e congeladas a partir de evidências do acervo local), correção comentada, dissecação de dúvidas, revisão espaçada por conceito e painel de desempenho, restrito a Direito Penal Militar, Direito Processual Penal Militar, Legislação PMAL e Conhecimentos de Alagoas.",
   "author": {
@@ -62,6 +62,10 @@
       "description": "Corrige resposta C/E com confiança e agenda revisão."
     },
     {
+      "name": "pmal_end_session",
+      "description": "Encerra explicitamente a sessão aberta e devolve o resumo final."
+    },
+    {
       "name": "pmal_claim_host_job",
       "description": "Obtém o contexto de um trabalho pedido pelo painel."
     },
@@ -99,7 +103,7 @@
     },
     {
       "name": "pmal_check_official_source",
-      "description": "Verifica fonte oficial (Planalto, STF, STJ)."
+      "description": "Verifica fonte institucional permitida (Planalto, tribunais, PMAL, Alagoas, Cebraspe, IBGE)."
     },
     {
       "name": "pmal_render_dashboard",

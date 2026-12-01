@@ -56,25 +56,31 @@ def bootstrap_bundled_runtime(root: Path, connection: sqlite3.Connection) -> boo
             document_id = hashlib.sha256(
                 relative_path.casefold().encode("utf-8")
             ).hexdigest()
-            connection.execute(
-                """
-                INSERT INTO source_documents(
-                    id, relative_path, document_type, sha256, page_count,
-                    status, extraction_diagnostics
-                ) VALUES (?, ?, 'bundled-reference', ?, ?, 'metadata_only', ?)
-                """,
-                (
-                    document_id,
-                    relative_path,
-                    hashlib.sha256(f"bundled:{relative_path}".encode()).hexdigest(),
-                    max(pages),
-                    "PDF original permanece no acervo local de desenvolvimento; esta instalação contém apenas a referência de página.",
-                ),
-            )
+            existing_doc = connection.execute(
+                "SELECT id FROM source_documents WHERE relative_path = ?", (relative_path,)
+            ).fetchone()
+            if existing_doc is not None:
+                document_id = str(existing_doc[0])
+            else:
+                connection.execute(
+                    """
+                    INSERT OR IGNORE INTO source_documents(
+                        id, relative_path, document_type, sha256, page_count,
+                        status, extraction_diagnostics
+                    ) VALUES (?, ?, 'bundled-reference', ?, ?, 'metadata_only', ?)
+                    """,
+                    (
+                        document_id,
+                        relative_path,
+                        hashlib.sha256(f"bundled:{relative_path}".encode()).hexdigest(),
+                        max(pages),
+                        "PDF original permanece no acervo local de desenvolvimento; esta instalação contém apenas a referência de página.",
+                    ),
+                )
             for page_number in sorted(pages):
                 connection.execute(
                     """
-                    INSERT INTO source_pages(document_id, page_number, text, status)
+                    INSERT OR IGNORE INTO source_pages(document_id, page_number, text, status)
                     VALUES (?, ?, '', 'bundled_reference')
                     """,
                     (document_id, page_number),

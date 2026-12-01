@@ -152,13 +152,20 @@ def import_syllabus(path: Path, connection: sqlite3.Connection) -> int:
     topics = _flatten(payload)
 
     with transaction(connection):
-        connection.execute("DELETE FROM syllabus_topics")
         connection.executemany(
             """
             INSERT INTO syllabus_topics(
                 id, discipline, parent_id, title, order_index, depth,
                 source_document, source_page
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+                discipline = excluded.discipline,
+                parent_id = excluded.parent_id,
+                title = excluded.title,
+                order_index = excluded.order_index,
+                depth = excluded.depth,
+                source_document = excluded.source_document,
+                source_page = excluded.source_page
             """,
             (
                 (

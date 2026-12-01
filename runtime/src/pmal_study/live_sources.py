@@ -11,13 +11,16 @@ import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Callable
-from urllib.parse import urlparse
-from urllib.request import Request, urlopen
+from urllib.parse import urljoin, urlparse
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from pmal_study.db import transaction
 
 
 _MAX_BYTES = 2 * 1024 * 1024
+_META_CHARSET = re.compile(rb"""charset\s*=\s*["']?([a-zA-Z0-9._-]+)""", re.IGNORECASE)
+_SCRIPT_OR_STYLE = re.compile(r"(?is)<(script|style)\b[^>]*>.*?</\1>")
+_INLINE_TAG = re.compile(r"(?is)</?(?:sup|sub|u|b|i|em|strong|span|small|a|font)\b[^>]*>")
 
 
 class SourcePolicyError(ValueError):
@@ -90,10 +93,63 @@ def _authority(kind: str) -> str:
     return "official_institution"
 
 
+def _decode_html(body: bytes, charset_hint: str | None = None) -> str:
+    candidates: list[str] = []
+    if charset_hint:
+        candidates.append(charset_hint)
+    meta = _META_CHARSET.search(body[:4096])
+    if meta:
+        candidates.append(meta.group(1).decode("ascii", errors="ignore"))
+    candidates.extend(("utf-8", "cp1252", "latin-1"))
+    seen: set[str] = set()
+    for encoding in candidates:
+        key = encoding.strip().lower()
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        try:
+            return body.decode(key)
+        except (LookupError, UnicodeDecodeError):
+            continue
+    return body.decode("utf-8", errors="replace")
+
+
 def _comparable_text(value: str) -> str:
-    normalized = unicodedata.normalize("NFKD", html.unescape(value).casefold())
+    cleaned = _SCRIPT_OR_STYLE.sub(" ", value)
+    cleaned = _INLINE_TAG.sub("", cleaned)
+    cleaned = re.sub(r"<[^>]+>", " ", cleaned)
+    normalized = unicodedata.normalize("NFKD", html.unescape(cleaned).casefold())
     normalized = "".join(character for character in normalized if not unicodedata.combining(character))
-    return " ".join(re.sub(r"<[^>]+>", " ", normalized).split())
+    return " ".join(normalized.split())
+
+
+class _SafeRedirectHandler(HTTPRedirectHandler):
+    """Impede que redirecionamentos saiam da lista institucional antes de efetuar a conexão."""
+
+    def __init__(self, expected_kind: str) -> None:
+        super().__init__()
+        self.expected_kind = expected_kind
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        resolved = urljoin(req.full_url, newurl)
+        try:
+            next_kind = _source_kind(resolved)
+        except SourcePolicyError as error:
+            raise SourcePolicyError("O redirecionamento saiu do domínio institucional esperado.") from error
+        if next_kind != self.expected_kind:
+            raise SourcePolicyError("O redirecionamento saiu do domínio institucional esperado.")
+        return super().redirect_request(req, fp, code, msg, headers, resolved)
+
+
+def _fetch(url: str) -> tuple[str, bytes]:
+    kind = _source_kind(url)
+    opener = build_opener(_SafeRedirectHandler(kind))
+    request = Request(url, headers={"User-Agent": "Treinador-PMAL-Oficial/0.3"})
+    with opener.open(request, timeout=10) as response:  # noqa: S310 - allowlist + redirect handler
+        body = response.read(_MAX_BYTES + 1)
+        if len(body) > _MAX_BYTES:
+            raise SourcePolicyError("Resposta oficial excede o limite de 2 MiB.")
+        return response.geturl(), body
 
 
 def register_live_evidence(
@@ -109,7 +165,9 @@ def register_live_evidence(
     """Confirma que o trecho existe e congela um snapshot auditável."""
 
     kind = _source_kind(url)
-    if not locator.strip() or len(_comparable_text(excerpt)) < 8:
+    clean_locator = locator.strip()
+    clean_excerpt = excerpt.strip()
+    if not clean_locator or len(_comparable_text(clean_excerpt)) < 8:
         raise SourcePolicyError("Localizador e trecho confirmado são obrigatórios.")
     try:
         final_url, body = (fetcher or _fetch)(url)
@@ -120,17 +178,34 @@ def register_live_evidence(
     final_kind = _source_kind(final_url)
     if final_kind != kind:
         raise SourcePolicyError("O redirecionamento saiu do domínio institucional esperado.")
-    body_text = body.decode("utf-8", errors="replace")
-    if _comparable_text(excerpt) not in _comparable_text(body_text):
+    body_text = _decode_html(body)
+    if _comparable_text(clean_excerpt) not in _comparable_text(body_text):
         raise SourcePolicyError("O trecho informado não foi localizado na fonte recuperada.")
     digest = hashlib.sha256(body).hexdigest()
+    existing = connection.execute(
+        """
+        SELECT id, final_url, source_kind, author, locator, confirmed_excerpt,
+               retrieved_at, sha256, authority, status, previous_snapshot_id
+        FROM live_source_snapshots
+        WHERE final_url = ? AND locator = ? AND sha256 = ?
+        LIMIT 1
+        """,
+        (final_url, clean_locator, digest),
+    ).fetchone()
+    if existing is not None:
+        return LiveEvidenceResult(
+            id=str(existing[0]), url=str(existing[1]), source_kind=str(existing[2]),
+            author=existing[3], locator=str(existing[4]), excerpt=str(existing[5]),
+            retrieved_at=str(existing[6]), sha256=str(existing[7]), authority=str(existing[8]),
+            status=str(existing[9]), previous_snapshot_id=existing[10],
+        )
     previous = connection.execute(
         """
         SELECT id, sha256 FROM live_source_snapshots
         WHERE final_url = ? AND locator = ?
         ORDER BY retrieved_at DESC LIMIT 1
         """,
-        (final_url, locator.strip()),
+        (final_url, clean_locator),
     ).fetchone()
     status = "changed" if previous is not None and previous[1] != digest else "verified"
     now = (clock or (lambda: datetime.now(UTC)))()
@@ -147,25 +222,16 @@ def register_live_evidence(
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
-                identifier, url, final_url, kind, author, locator.strip(), excerpt.strip(),
+                identifier, url, final_url, kind, author, clean_locator, clean_excerpt,
                 digest, retrieved_at, _authority(kind), previous_id, status,
             ),
         )
     return LiveEvidenceResult(
         id=identifier, url=final_url, source_kind=kind, author=author,
-        locator=locator.strip(), excerpt=excerpt.strip(), retrieved_at=retrieved_at,
+        locator=clean_locator, excerpt=clean_excerpt, retrieved_at=retrieved_at,
         sha256=digest, authority=_authority(kind), status=status,
         previous_snapshot_id=previous_id,
     )
-
-
-def _fetch(url: str) -> tuple[str, bytes]:
-    request = Request(url, headers={"User-Agent": "Treinador-PMAL-Oficial/0.1"})
-    with urlopen(request, timeout=10) as response:  # noqa: S310 - allowlist above
-        body = response.read(_MAX_BYTES + 1)
-        if len(body) > _MAX_BYTES:
-            raise SourcePolicyError("Resposta oficial excede o limite de 2 MiB.")
-        return response.geturl(), body
 
 
 def verify_official_source(
@@ -205,6 +271,16 @@ def verify_official_source(
     retrieved_at = (
         now.replace(tzinfo=UTC) if now.tzinfo is None else now.astimezone(UTC)
     ).isoformat()
+    existing = connection.execute(
+        "SELECT id, source_kind, sha256, status, citation FROM source_checks WHERE url = ? AND retrieved_at = ?",
+        (url, retrieved_at),
+    ).fetchone()
+    if existing is not None:
+        return SourceCheckResult(
+            id=str(existing[0]), url=url, source_kind=str(existing[1]),
+            retrieved_at=retrieved_at, sha256=str(existing[2]),
+            status=str(existing[3]), citation=str(existing[4]), bytes_read=len(body),
+        )
     identifier = str(uuid.uuid4())
     with transaction(connection):
         connection.execute(

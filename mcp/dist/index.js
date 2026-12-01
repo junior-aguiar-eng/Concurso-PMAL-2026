@@ -19,7 +19,7 @@ export function parseProjectRoot(argv, cwd = process.cwd(), env = process.env) {
     const value = optionValue(argv, "--project-root") ?? env.PMAL_PROJECT_ROOT ?? BUNDLED_PROJECT_ROOT;
     return path.resolve(cwd, value);
 }
-/** Banco explícito; sem ele, o CoreClient copia o banco-semente para PMAL_DATA_DIR. */
+/** Banco explícito; sem ele, o CoreClient usa PMAL_DATA_DIR (e copia o seed, se presente). */
 export function parseDatabasePath(argv, cwd = process.cwd(), env = process.env) {
     const value = optionValue(argv, "--database") ?? env.PMAL_DATABASE?.trim();
     if (!value || value.includes("${"))
@@ -35,10 +35,11 @@ export function parseTransport(argv) {
     return value;
 }
 export function createPmalServer(projectRoot, options = {}) {
-    const server = new McpServer({ name: "treinador-pmal-oficial", version: "0.4.0" }, {
+    const server = new McpServer({ name: "treinador-pmal-oficial", version: "0.5.0" }, {
         instructions: SERVER_INSTRUCTIONS,
     });
-    const core = new CoreClient(projectRoot, undefined, options.databasePath);
+    const ownsCore = !options.core;
+    const core = options.core ?? new CoreClient(projectRoot, undefined, options.databasePath);
     if (options.includeUi !== false)
         registerDashboardResource(server);
     registerPrompts(server);
@@ -49,13 +50,15 @@ export function createPmalServer(projectRoot, options = {}) {
     }
     const close = server.close.bind(server);
     server.close = async () => {
-        await core.close();
+        if (ownsCore)
+            await core.close();
         await close();
     };
     return server;
 }
 export function startHttpServer(projectRoot, port, options = {}) {
     const cleanups = new Set();
+    const sharedCore = new CoreClient(projectRoot, undefined, options.databasePath);
     const httpServer = createServer(async (request, response) => {
         const address = httpServer.address();
         const actualPort = address && typeof address !== "string" ? address.port : port;
@@ -87,7 +90,7 @@ export function startHttpServer(projectRoot, port, options = {}) {
         }
         if (url.pathname === "/mcp" && ["POST", "GET", "DELETE"].includes(request.method ?? "")) {
             response.setHeader("Access-Control-Expose-Headers", "Mcp-Session-Id");
-            const server = createPmalServer(projectRoot, options);
+            const server = createPmalServer(projectRoot, { ...options, core: sharedCore });
             const transport = new NodeStreamableHTTPServerTransport({
                 sessionIdGenerator: undefined,
                 enableJsonResponse: true,
@@ -116,11 +119,15 @@ export function startHttpServer(projectRoot, port, options = {}) {
         }
         response.writeHead(404).end("Not Found");
     });
+    httpServer.on("close", () => {
+        void sharedCore.close();
+    });
     httpServer.listen(port, "127.0.0.1");
     return Object.assign(httpServer, {
         async shutdown() {
             await new Promise((resolve, reject) => httpServer.close((error) => error ? reject(error) : resolve()));
             await Promise.all([...cleanups]);
+            await sharedCore.close();
         },
     });
 }
@@ -134,6 +141,16 @@ if (isEntryPoint) {
     const databasePath = parseDatabasePath(arguments_);
     if (transport === "stdio") {
         const server = createPmalServer(projectRoot, { databasePath });
+        let closing = false;
+        const shutdown = () => {
+            if (closing)
+                return;
+            closing = true;
+            void server.close().finally(() => process.exit(0));
+        };
+        process.once("SIGINT", shutdown);
+        process.once("SIGTERM", shutdown);
+        process.stdin.once("end", shutdown);
         await server.connect(new StdioServerTransport());
     }
     else {

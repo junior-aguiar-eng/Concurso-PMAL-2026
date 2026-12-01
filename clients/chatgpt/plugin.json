@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "treinador-pmal-chatgpt",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Treinador PMAL com acervo oficial embutido: questões Cebraspe oficiais e inéditas, correção fundamentada, revisão espaçada e consulta às leis, sem MCP ou consultas externas durante o estudo.",
   "author": {
     "name": "Boni Jr"
@@ -21,7 +21,11 @@
           "Legislação embutida",
           "Painel de desempenho"
         ],
-        "defaultPrompt": ["Inicie meu treino da PMAL.", "Crie uma questão inédita de Direito Penal Militar.", "Consulte uma lei do acervo da PMAL."]
+        "defaultPrompt": [
+          "Inicie meu treino da PMAL.",
+          "Crie uma questão inédita de Direito Penal Militar.",
+          "Consulte uma lei do acervo da PMAL."
+        ]
       }
     }
   }

@@ -137,3 +137,21 @@ def test_atualizar_acervo_preserva_documentos_sem_pdf_na_pasta(db_connection):
     ).fetchall()
     assert report.documents_processed == 0
     assert after == before
+
+
+def test_first_article_ignora_remissao_no_meio_de_frase():
+    assert first_article("III – nos termos do art. 142 da Constituição Federal.") is None
+    assert first_article("§ 2º Salvo o disposto no art. 76 deste Código, aplica-se a pena.") is None
+    assert first_article("III – aos militares, no caso do art. 48 deste Código;") is None
+    assert first_article("TÍTULO I\nArt. 9º Consideram-se crimes militares") == 9
+    assert first_article("DAS NULIDADES Art. 499. Nenhum ato judicial será declarado nulo.") == 499
+
+
+def test_constituicao_mapeia_artigos_para_principios_penais_e_processuais():
+    from pmal_study.topic_mapping import constitution_topic
+
+    assert constitution_topic(5) == ("direito_penal_militar", "dpm.16")
+    assert constitution_topic(124) == ("direito_processual_penal_militar", "dppm.21")
+    assert constitution_topic(125) == ("direito_processual_penal_militar", "dppm.21")
+    assert constitution_topic(142) == ("direito_penal_militar", "dpm.16")
+    assert constitution_topic(200) is None

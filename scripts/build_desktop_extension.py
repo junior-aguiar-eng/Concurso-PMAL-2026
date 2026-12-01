@@ -24,6 +24,8 @@ def build(output: Path, seed: Path | None = None) -> Path:
     npm = shutil.which("npm.cmd" if sys.platform == "win32" else "npm")
     if not npm:
         raise RuntimeError("npm não encontrado; instale Node.js 22 ou superior.")
+    if (ROOT / "ui" / "package.json").is_file():
+        subprocess.run([npm, "run", "build"], cwd=ROOT / "ui", check=True)
     subprocess.run([npm, "run", "build"], cwd=ROOT / "mcp", check=True)
     manifest = json.loads((ROOT / "manifest.json").read_text(encoding="utf-8"))
     output = output.resolve()

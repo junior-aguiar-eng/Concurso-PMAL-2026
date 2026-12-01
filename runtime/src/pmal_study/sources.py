@@ -17,7 +17,9 @@ from typing import Any
 
 from pmal_study.topic_mapping import (
     compiled_code_discipline,
+    constitution_topic,
     first_article,
+    is_constitution_document,
     law_topic,
     normalize,
     topic_for_article,
@@ -205,7 +207,8 @@ def catalog_sources(root: Path, connection: sqlite3.Connection) -> CatalogResult
                     id, relative_path, document_type, sha256, page_count,
                     status, quality, extraction_diagnostics, processed_at
                 ) VALUES (?, ?, 'pdf', ?, ?, ?, NULL, ?, ?)
-                ON CONFLICT(relative_path) DO UPDATE SET
+                ON CONFLICT(id) DO UPDATE SET
+                    relative_path = excluded.relative_path,
                     sha256 = excluded.sha256,
                     page_count = excluded.page_count,
                     status = excluded.status,
@@ -275,13 +278,15 @@ def _extract_page(path: Path, page_number: int) -> tuple[str, str, float, float]
     return text, status, letter_ratio, replacement_ratio
 
 
-def _extract_all_text_pages(path: Path, page_count: int) -> list[str]:
+def _extract_all_text_pages(path: Path, page_count: int) -> list[str] | None:
     try:
         result = _run_process(
             ["pdftotext", "-enc", "UTF-8", str(path), "-"],
             timeout=max(30, min(300, page_count * 2)),
         )
-    except (FileNotFoundError, subprocess.TimeoutExpired):
+    except FileNotFoundError:
+        return None
+    except subprocess.TimeoutExpired:
         return [""] * page_count
     if result.returncode != 0:
         return [""] * page_count
@@ -505,6 +510,16 @@ def _structural_topics(
             if str(document_id) in current:
                 assigned[str(chunk_id)] = (compiled, current[str(document_id)])
             continue
+        if is_constitution_document(str(relative_path)) and _infer_authority(str(relative_path)) == "local_official_copy":
+            article = first_article(str(text))
+            if article is not None:
+                mapped = constitution_topic(article)
+                current[str(document_id)] = f"{mapped[0]}|{mapped[1]}" if mapped else None
+            stored = current.get(str(document_id))
+            if stored:
+                cf_disc, cf_topic = stored.split("|", 1)
+                assigned[str(chunk_id)] = (cf_disc, cf_topic)
+            continue
         topic = law_topic(str(relative_path))
         if topic and _infer_authority(str(relative_path)) == "local_official_copy":
             assigned[str(chunk_id)] = ("legislacao_pmal", topic)
@@ -601,6 +616,9 @@ def refresh_corpus(
             # PDF ausente desta pasta: preserva o que já está indexado (ou a referência).
             unchanged += 1
             continue
+        if catalog_status == "extraction_failed" or page_count <= 0:
+            failed_pages += max(page_count, 1)
+            continue
         version_id = _version_id(document_id, digest)
         known_versions = connection.execute(
             "SELECT id, sha256 FROM source_document_versions WHERE document_id = ?",
@@ -636,7 +654,9 @@ def refresh_corpus(
 
         source_path = project_root / relative_path
         force_ocr = catalog_status == "ocr_required"
-        text_pages = [""] * page_count if force_ocr else _extract_all_text_pages(source_path, page_count)
+        extracted = [""] * page_count if force_ocr else _extract_all_text_pages(source_path, page_count)
+        pdftotext_missing = extracted is None
+        text_pages = [""] * page_count if extracted is None else extracted
         page_records: list[tuple[Any, ...]] = []
         chunk_records: list[tuple[Any, ...]] = []
         document_usable_pages = 0
@@ -665,9 +685,13 @@ def refresh_corpus(
                 else:
                     text = ocr_text
                     if not ocr_text.strip():
-                        page_state = "empty"
-                        quarantine_reason = "Página sem conteúdo textual detectável"
-                        empty_pages += 1
+                        if pdftotext_missing:
+                            page_state = "extraction_failed"
+                            quarantine_reason = "pdftotext indisponível no PATH"
+                        else:
+                            page_state = "empty"
+                            quarantine_reason = "Página sem conteúdo textual detectável"
+                            empty_pages += 1
                     else:
                         page_state = "quarantined"
                         quarantine_reason = "OCR sem texto utilizável"
@@ -749,6 +773,18 @@ def refresh_corpus(
                 """,
                 page_records,
             )
+            connection.execute(
+                """
+                DELETE FROM source_pages
+                WHERE document_id = ? AND page_number > ?
+                  AND NOT EXISTS (
+                      SELECT 1 FROM question_sources AS qs
+                      WHERE qs.document_id = source_pages.document_id
+                        AND qs.page_number = source_pages.page_number
+                  )
+                """,
+                (document_id, page_count),
+            )
             connection.executemany(
                 """
                 INSERT INTO source_chunks(
@@ -762,7 +798,8 @@ def refresh_corpus(
             connection.execute(
                 "UPDATE source_documents SET status = ?, quality = ?, processed_at = ? WHERE id = ?",
                 (
-                    "ocr_required" if any(row[6] == "quarantined" for row in page_records) else "usable",
+                    "extraction_failed" if page_records and all(row[6] == "extraction_failed" for row in page_records)
+                    else "ocr_required" if any(row[6] == "quarantined" for row in page_records) else "usable",
                     document_usable_pages / max(page_count, 1),
                     datetime.now(UTC).isoformat(), document_id,
                 ),
@@ -792,7 +829,7 @@ def refresh_corpus(
         ocr_pages=totals[2] or 0,
         empty_pages=totals[3] or 0,
         quarantined_pages=totals[4] or 0,
-        failed_pages=totals[5] or 0,
+        failed_pages=(totals[5] or 0) + failed_pages,
         chunks_created=chunks_created,
     )
 

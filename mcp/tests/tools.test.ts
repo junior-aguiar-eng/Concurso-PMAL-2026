@@ -45,7 +45,7 @@ describe("catálogo MCP", () => {
     });
     for (const name of [
       "pmal_start_study_session", "pmal_prefetch_next_item", "pmal_submit_and_prepare",
-      "pmal_request_dissection_job", "pmal_get_host_job_status", "pmal_end_session",
+      "pmal_request_dissection_job", "pmal_get_host_job_status",
     ]) {
       expect(catalog.find((tool) => tool.name === name)?.definition._meta)
         .toMatchObject({ ui: { visibility: ["app"] } });
@@ -57,6 +57,9 @@ describe("catálogo MCP", () => {
       expect(catalog.find((tool) => tool.name === name)?.definition._meta)
         .toMatchObject({ ui: { visibility: ["model"] } });
     }
+    const endTool = catalog.find((tool) => tool.name === "pmal_end_session");
+    expect(endTool?.definition._meta).toMatchObject({ ui: { visibility: ["model", "app"] } });
+    expect(endTool?.definition._meta).not.toHaveProperty("openai/visibility");
     expect(catalog.every((tool) => tool.definition.outputSchema)).toBe(true);
   });
 
@@ -95,10 +98,16 @@ describe("catálogo MCP", () => {
       { includeRender: false },
     );
 
-    expect(catalog).toHaveLength(22);
-    expect(catalog.map((tool) => tool.name)).not.toContain("pmal_render_dashboard");
-    expect(catalog.map((tool) => tool.name)).not.toContain("pmal_open_study_panel");
-    expect(catalog.map((tool) => tool.name)).not.toContain("pmal_start_study_session");
+    expect(catalog).toHaveLength(14);
+    for (const uiOnly of [
+      "pmal_render_dashboard", "pmal_open_study_panel", "pmal_start_study_session",
+      "pmal_prefetch_next_item", "pmal_submit_and_prepare", "pmal_request_dissection_job",
+      "pmal_get_host_job_status", "pmal_claim_host_job", "pmal_complete_generation_job",
+      "pmal_complete_dissection_job", "pmal_fail_host_job",
+    ]) {
+      expect(catalog.map((tool) => tool.name)).not.toContain(uiOnly);
+    }
+    expect(catalog.map((tool) => tool.name)).toContain("pmal_end_session");
     expect(catalog.map((tool) => tool.name)).toContain("pmal_submit_answer");
   });
 

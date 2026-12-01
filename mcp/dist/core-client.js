@@ -2,13 +2,16 @@ import { spawn } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { StringDecoder } from "node:string_decoder";
 import { CliEnvelopeSchema } from "./schemas.js";
 export const MAX_STDOUT_BYTES = 2 * 1024 * 1024;
 export const DEFAULT_TIMEOUT_MS = 30_000;
+class NonRetryableCoreError extends Error {
+}
 function configured(value) {
     const trimmed = value?.trim();
-    // Campo opcional não preenchido no Claude Desktop pode chegar como "${user_config.x}".
-    return trimmed && !trimmed.startsWith("${") ? trimmed : undefined;
+    // Campo opcional não preenchido no Claude Desktop pode chegar com "${user_config.x}".
+    return trimmed && !trimmed.includes("${") ? trimmed : undefined;
 }
 /**
  * PMAL_PYTHON (interpretador >= 3.12) dispensa o uv: o núcleo não tem dependências externas.
@@ -33,26 +36,26 @@ export function workerCommand(runner, projectRoot, databasePath) {
         : { args: ["run", "--quiet", "--project", projectRoot, "python", ...workerArgs], env: {} };
 }
 export function initializeBundledDatabase(projectRoot, dataDirectory = configured(process.env.PMAL_DATA_DIR) ?? path.join(os.homedir(), ".codex", "state", "treinador-pmal-oficial")) {
-    const seed = path.join(projectRoot, "corpus", "pmal-study-seed.db");
     mkdirSync(dataDirectory, { recursive: true });
     const database = path.join(dataDirectory, "pmal-study.db");
+    const seed = path.join(projectRoot, "corpus", "pmal-study-seed.db");
     if (existsSync(seed) && !existsSync(database))
         copyFileSync(seed, database);
     return database;
 }
 export function parsePythonOutput(stdout) {
     if (Buffer.byteLength(stdout, "utf8") > MAX_STDOUT_BYTES)
-        throw new Error("O worker excedeu o limite de stdout de 2 MiB.");
+        throw new NonRetryableCoreError("O worker excedeu o limite de stdout de 2 MiB.");
     let payload;
     try {
         payload = JSON.parse(stdout.trim());
     }
     catch {
-        throw new Error("O worker violou o contrato JSONL.");
+        throw new NonRetryableCoreError("O worker violou o contrato JSONL.");
     }
     const parsed = CliEnvelopeSchema.safeParse(payload);
     if (!parsed.success)
-        throw new Error("O worker devolveu um envelope fora do contrato JSON.");
+        throw new NonRetryableCoreError("O worker devolveu um envelope fora do contrato JSON.");
     return parsed.data;
 }
 export class CoreClient {
@@ -64,7 +67,9 @@ export class CoreClient {
     ready;
     readyResolve;
     readyReject;
+    readyTimer;
     buffer = "";
+    decoder = new StringDecoder("utf8");
     pending = new Map();
     sequence = 0;
     queue = Promise.resolve();
@@ -84,20 +89,36 @@ export class CoreClient {
         if (this.ready)
             return this.ready;
         if (this.closed)
-            return Promise.reject(new Error("O worker já foi encerrado."));
+            return Promise.reject(new NonRetryableCoreError("O worker já foi encerrado."));
         const { args, env } = workerCommand(this.runner, this.projectRoot, this.databasePath);
         const executable = this.runner.executable;
-        this.ready = new Promise((resolve, reject) => { this.readyResolve = resolve; this.readyReject = reject; });
+        this.decoder = new StringDecoder("utf8");
         this.stderrTail = "";
-        const child = this.spawnWorker(executable, args, { cwd: this.projectRoot, shell: false, windowsHide: true, stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, ...env, PYTHONUTF8: "1" } });
+        this.ready = new Promise((resolve, reject) => {
+            this.readyResolve = resolve;
+            this.readyReject = reject;
+        });
+        const child = this.spawnWorker(executable, args, {
+            cwd: this.projectRoot,
+            shell: false,
+            windowsHide: true,
+            stdio: ["pipe", "pipe", "pipe"],
+            env: { ...process.env, ...env, PYTHONUTF8: "1" },
+        });
         this.child = child;
-        child.stdout.on("data", (chunk) => this.consume(chunk.toString("utf8")));
+        this.readyTimer = setTimeout(() => {
+            if (this.child !== child)
+                return;
+            child.kill();
+            this.fail(new Error("O worker Python excedeu o tempo limite ao iniciar."));
+        }, this.defaultTimeoutMs);
+        child.stdout.on("data", (chunk) => this.consume(this.decoder.write(chunk)));
         child.stderr?.on("data", (chunk) => { this.stderrTail = (this.stderrTail + chunk.toString("utf8")).slice(-2_000); });
         child.on("error", (error) => {
             if (this.child !== child)
                 return;
             this.fail(error.code === "ENOENT"
-                ? new Error(`Executável "${executable}" não encontrado. Configure PMAL_PYTHON (Python >= 3.12) ou PMAL_UV com caminho absoluto.`)
+                ? new NonRetryableCoreError(`Executável "${executable}" não encontrado. Configure PMAL_PYTHON (Python >= 3.12) ou PMAL_UV com caminho absoluto.`)
                 : error);
         });
         child.on("close", () => {
@@ -112,7 +133,7 @@ export class CoreClient {
         this.buffer += chunk;
         if (Buffer.byteLength(this.buffer, "utf8") > MAX_STDOUT_BYTES) {
             this.child?.kill();
-            this.fail(new Error("O worker excedeu o limite de stdout de 2 MiB."));
+            this.fail(new NonRetryableCoreError("O worker excedeu o limite de stdout de 2 MiB."));
             return;
         }
         for (;;) {
@@ -127,10 +148,14 @@ export class CoreClient {
             }
             catch {
                 this.child?.kill();
-                this.fail(new Error("O worker violou o contrato JSONL."));
+                this.fail(new NonRetryableCoreError("O worker violou o contrato JSONL."));
                 return;
             }
             if (value?.type === "ready") {
+                if (this.readyTimer) {
+                    clearTimeout(this.readyTimer);
+                    this.readyTimer = undefined;
+                }
                 this.readyResolve?.();
                 continue;
             }
@@ -142,18 +167,23 @@ export class CoreClient {
             this.pending.delete(id);
             const parsed = CliEnvelopeSchema.safeParse({ ok: value.ok, ...(value.ok ? { data: value.data } : { error: value.error }) });
             if (!parsed.success)
-                pending.reject(new Error("O worker devolveu um envelope fora do contrato JSON."));
+                pending.reject(new NonRetryableCoreError("O worker devolveu um envelope fora do contrato JSON."));
             else
                 pending.resolve(parsed.data);
         }
     }
     fail(error) {
+        if (this.readyTimer) {
+            clearTimeout(this.readyTimer);
+            this.readyTimer = undefined;
+        }
         this.readyReject?.(error);
         this.ready = undefined;
         this.readyResolve = undefined;
         this.readyReject = undefined;
         this.child = undefined;
         this.buffer = "";
+        this.decoder = new StringDecoder("utf8");
         for (const pending of this.pending.values()) {
             clearTimeout(pending.timer);
             pending.reject(error);
@@ -168,40 +198,54 @@ export class CoreClient {
         const id = String(++this.sequence);
         const timeoutMs = command === "refresh-corpus" ? 600_000 : this.defaultTimeoutMs;
         return new Promise((resolve, reject) => {
-            const timer = setTimeout(() => { this.pending.delete(id); child.kill(); reject(new Error("O worker Python excedeu o tempo limite.")); }, timeoutMs);
-            this.pending.set(id, { resolve, reject, timer });
-            child.stdin.write(JSON.stringify({ id, command, payload: input }) + "\n", (error) => { if (error) {
-                clearTimeout(timer);
+            const timer = setTimeout(() => {
                 this.pending.delete(id);
-                reject(error);
-            } });
+                child.kill();
+                reject(new Error("O worker Python excedeu o tempo limite."));
+            }, timeoutMs);
+            this.pending.set(id, { resolve, reject, timer });
+            child.stdin.write(JSON.stringify({ id, command, payload: input }) + "\n", (error) => {
+                if (error) {
+                    clearTimeout(timer);
+                    this.pending.delete(id);
+                    reject(error);
+                }
+            });
         });
     }
     async call(command, input) {
-        const execute = () => {
-            const run = this.queue.then(() => this.callOnce(command, input));
-            this.queue = run.catch(() => undefined);
-            return run;
-        };
-        try {
-            return await execute();
-        }
-        catch (error) {
-            const readOnly = ["dashboard", "review-queue", "worker-info"].includes(command);
-            const idempotentWrite = ["operation_id", "attempt_id", "exchange_id", "job_id", "request_id"].some((key) => typeof input[key] === "string" && input[key]);
-            if (!readOnly && !idempotentWrite)
-                throw error;
-            this.child?.kill();
-            this.fail(error instanceof Error ? error : new Error(String(error)));
-            return execute();
-        }
+        const run = this.queue.then(async () => {
+            try {
+                return await this.callOnce(command, input);
+            }
+            catch (error) {
+                if (error instanceof NonRetryableCoreError || this.closed)
+                    throw error;
+                const readOnly = ["dashboard", "review-queue", "worker-info"].includes(command);
+                const idempotentWrite = ["operation_id", "attempt_id", "exchange_id", "job_id", "request_id"].some((key) => typeof input[key] === "string" && input[key]);
+                if (!readOnly && !idempotentWrite)
+                    throw error;
+                this.child?.kill();
+                this.fail(error instanceof Error ? error : new Error(String(error)));
+                return await this.callOnce(command, input);
+            }
+        });
+        this.queue = run.catch(() => undefined);
+        return run;
     }
     async close() {
         this.closed = true;
+        if (this.readyTimer) {
+            clearTimeout(this.readyTimer);
+            this.readyTimer = undefined;
+        }
         const child = this.child;
         if (!child)
             return;
         child.stdin.end();
-        await new Promise((resolve) => { const timer = setTimeout(() => { child.kill(); resolve(); }, 2_000); child.once("close", () => { clearTimeout(timer); resolve(); }); });
+        await new Promise((resolve) => {
+            const timer = setTimeout(() => { child.kill(); resolve(); }, 2_000);
+            child.once("close", () => { clearTimeout(timer); resolve(); });
+        });
     }
 }

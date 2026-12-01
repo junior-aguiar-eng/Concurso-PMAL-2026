@@ -14,7 +14,7 @@ try {
     env: { ...process.env, PMAL_PYTHON: python, PMAL_DATA_DIR: state, PMAL_DATABASE: "" },
     stderr: "pipe",
   }));
-  assert.equal(client.getServerVersion().version, "0.4.0");
+  assert.equal(client.getServerVersion().version, "0.5.0");
   assert.ok((await client.listTools()).tools.some((tool) => tool.name === "pmal_open_study_panel"));
   const panel = await client.callTool({ name: "pmal_open_study_panel", arguments: {} });
   assert.notEqual(panel.isError, true);

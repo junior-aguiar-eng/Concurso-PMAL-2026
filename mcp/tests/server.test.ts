@@ -65,6 +65,7 @@ describe("servidor MCP local", () => {
     await once(httpServer, "listening");
     const address = httpServer.address();
     if (!address || typeof address === "string") throw new Error("porta indisponível");
+    expect(address.address).toBe("127.0.0.1");
 
     const client = new Client({ name: "pmal-test", version: "0.1.0" });
     resources.push(client);

@@ -214,38 +214,59 @@ def _import_questions(
             connection.execute("DELETE FROM exam_item_sources WHERE exam_item_id = ?", (item_id,))
             for chunk_id, _document_id, _page, locator, _excerpt, _digest in resolved:
                 connection.execute(
-                    "INSERT INTO exam_item_sources(exam_item_id, evidence_kind, source_chunk_id, locator) "
+                    "INSERT OR IGNORE INTO exam_item_sources(exam_item_id, evidence_kind, source_chunk_id, locator) "
                     "VALUES (?, 'local', ?, ?)",
                     (item_id, chunk_id, locator),
                 )
 
             if not (complete and applicability == "applicable" and discipline is not None):
                 continue
+            explicit_topic = _value(sections, "tópico", "topico", "topic_id")
+            topic_id: str | None = None
+            if explicit_topic and connection.execute(
+                "SELECT 1 FROM syllabus_topics WHERE id = ? AND discipline = ?", (explicit_topic, discipline)
+            ).fetchone():
+                topic_id = explicit_topic
+            if topic_id is None:
+                for chunk_id, *_rest in resolved:
+                    trow = connection.execute(
+                        "SELECT topic_id FROM source_chunks WHERE id = ? AND topic_id IS NOT NULL", (chunk_id,)
+                    ).fetchone()
+                    if trow and trow[0]:
+                        topic_id = str(trow[0])
+                        break
+            if topic_id is None:
+                trow = connection.execute(
+                    "SELECT id FROM syllabus_topics WHERE discipline = ? AND parent_id IS NOT NULL ORDER BY order_index LIMIT 1",
+                    (discipline,),
+                ).fetchone()
+                topic_id = str(trow[0]) if trow else None
+            if topic_id is None:
+                continue
             question_id = "question:" + item_id[3:]
-            concept_key = "markdown:" + sha256(
-                f"{discipline}|{statement}|{rationale}".encode("utf-8")
-            ).hexdigest()[:20]
-            target_id = "target:" + concept_key[9:]
+            concept_key = f"legacy:{topic_id}"
+            target_id = f"legacy:{topic_id}"
             connection.execute(
                 """
-                INSERT INTO learning_targets(id, discipline, concept_key, title)
-                VALUES (?, ?, ?, ?)
+                INSERT INTO learning_targets(id, discipline, topic_id, concept_key, title)
+                VALUES (?, ?, ?, ?, ?)
                 ON CONFLICT(discipline, concept_key) DO NOTHING
                 """,
-                (target_id, discipline, concept_key, statement[:160]),
+                (target_id, discipline, topic_id, concept_key, statement[:160]),
             )
             source_label = "; ".join(f"{source[0]}#p.{source[1]}" for source in sources)
             connection.execute(
                 """
                 INSERT INTO questions(
-                    id, origin, year, cargo, number, discipline, statement, answer,
+                    id, origin, year, cargo, number, discipline, topic_id, statement, answer,
                     rationale, status, relevance, validated_at, answer_key_source,
                     answer_key_checked_at, delivery_policy, concept_key, content_hash
-                ) VALUES (?, 'official', ?, ?, ?, ?, ?, ?, ?, 'validated', 'direct',
+                ) VALUES (?, 'official', ?, ?, ?, ?, ?, ?, ?, ?, 'validated', 'direct',
                           ?, ?, ?, 'replayable', ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     year = excluded.year, cargo = excluded.cargo, number = excluded.number,
-                    discipline = excluded.discipline, statement = excluded.statement,
+                    discipline = excluded.discipline, topic_id = excluded.topic_id,
+                    statement = excluded.statement,
                     answer = excluded.answer, rationale = excluded.rationale,
                     validated_at = excluded.validated_at,
                     answer_key_source = excluded.answer_key_source,
@@ -255,7 +276,7 @@ def _import_questions(
                 (
                     question_id, _integer(_value(sections, "ano")),
                     _value(sections, "cargo"), _integer(_value(sections, "número", "numero")),
-                    discipline, statement, answer, rationale, now, source_label, now,
+                    discipline, topic_id, statement, answer, rationale, now, source_label, now,
                     concept_key, sha256(statement.encode("utf-8")).hexdigest(),
                 ),
             )
@@ -365,7 +386,7 @@ def _import_doctrine(
             chunk_id = sha256(f"{version_id}|{locator}|{chunk_hash}".encode("utf-8")).hexdigest()
             connection.execute(
                 """
-                INSERT INTO source_chunks(
+                INSERT OR IGNORE INTO source_chunks(
                     id, version_id, document_id, page_start, page_end, locator,
                     text, sha256, discipline, source_kind, authority, status
                 ) VALUES (?, ?, ?, 1, 1, ?, ?, ?, ?, 'doctrine', 'didactic', 'usable')

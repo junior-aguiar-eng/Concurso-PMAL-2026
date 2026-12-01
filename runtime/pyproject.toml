@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "treinador-pmal-oficial"
-version = "0.4.0"
+version = "0.5.0"
 description = "Ferramenta local-first de estudo para o concurso de Oficial da PMAL"
 requires-python = ">=3.12"
 dependencies = []

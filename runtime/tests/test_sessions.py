@@ -337,3 +337,224 @@ def test_evidencia_estranha_informa_ids_aceitos(db_connection, frozen_now):
         GenerationService(db_connection, clock=lambda: frozen_now).commit("job-y", draft)
     assert error.value.code == "foreign_evidence"
     assert "id-inventado" in str(error.value) and "chunk-y" in str(error.value)
+
+
+def test_prefetch_em_modo_review_gera_nova_questao_e_nao_repete_oficial(db_connection, frozen_now):
+    official = db_connection.execute(
+        "SELECT id, topic_id FROM questions WHERE origin='official' AND discipline='legislacao_pmal' "
+        "AND status='validated' AND relevance='direct' LIMIT 1"
+    ).fetchone()
+    _seed_chunks(db_connection, frozen_now, [official[1]])
+    service = StudyService(db_connection, clock=lambda: frozen_now)
+    timed = service.start_session("timed", 30, ["legislacao_pmal"])
+    service.submit_answer(timed.id, official[0], "E", 0, attempt_id="att-rev-seed")
+
+    later = StudyService(db_connection, clock=lambda: frozen_now + timedelta(days=2))
+    rev = later.start_session("review", 30, ["legislacao_pmal"])
+    prefetched = later.prefetch_next_item(rev.id, "outro-item")
+    assert prefetched.kind == "generation"
+    assert prefetched.generation_brief is not None
+
+
+def test_prefetch_mantem_cadencia_e_nao_drena_todas_as_oficiais(db_connection, frozen_now):
+    _seed_chunks(db_connection, frozen_now, ["leg.1", "leg.2", "leg.3"])
+    service = StudyService(db_connection, clock=lambda: frozen_now)
+    session = service.start_session("discipline", 30, ["legislacao_pmal"])
+    first = service.prefetch_next_item(session.id, "atual-0")
+    assert first.kind == "generation"
+
+
+def test_grading_result_multiplas_evidencias_locais_preserva_fonte_e_pagina_de_cada_chunk(db_connection, frozen_now):
+    from pmal_study.generation import GenerationService
+
+    with db_connection:
+        db_connection.execute(
+            "INSERT INTO source_documents(id, relative_path, document_type, sha256, page_count, status) "
+            "VALUES ('d-m1', 'Legislacao Oficial/L9099.pdf', 'pdf', ?, 2, 'usable'), "
+            "('d-m2', 'Legislacao Oficial/L10259.pdf', 'pdf', ?, 5, 'usable')",
+            ("1" * 64, "2" * 64),
+        )
+        db_connection.execute(
+            "INSERT INTO source_document_versions(id, document_id, sha256, page_count, status, processed_at, is_current) "
+            "VALUES ('v-m1', 'd-m1', ?, 2, 'usable', ?, 1), ('v-m2', 'd-m2', ?, 5, 'usable', ?, 1)",
+            ("1" * 64, frozen_now.isoformat(), "2" * 64, frozen_now.isoformat()),
+        )
+        db_connection.execute(
+            "INSERT INTO source_pages(document_id, page_number, text, status, page_state) "
+            "VALUES ('d-m1', 1, 'p1', 'usable', 'usable'), ('d-m2', 5, 'p5', 'usable', 'usable')"
+        )
+        db_connection.execute(
+            "INSERT INTO source_chunks(id, version_id, document_id, page_start, page_end, locator, text, sha256, "
+            "discipline, topic_id, authority, status) VALUES "
+            "('cm1', 'v-m1', 'd-m1', 1, 1, 'Art. 61', 'Art. 61 da Lei 9099 juizados especiais criminais.', ?, 'legislacao_pmal', 'leg.15', 'local_official_copy', 'usable'), "
+            "('cm2', 'v-m2', 'd-m2', 5, 5, 'Art. 2', 'Art. 2 da Lei 10259 juizados especiais federais.', ?, 'legislacao_pmal', 'leg.15', 'local_official_copy', 'usable')",
+            ("3" * 64, "4" * 64),
+        )
+    service = StudyService(db_connection, clock=lambda: frozen_now)
+    session = service.start_session("discipline", 30, ["legislacao_pmal"])
+    with db_connection:
+        db_connection.execute(
+            "INSERT INTO generation_jobs(id, session_id, discipline, topic_id, concept_key, difficulty, "
+            "pedagogical_reason, update_policy, status, prepared_at) VALUES ('job-multi-local', ?, 'legislacao_pmal', "
+            "'leg.15', 'multi:leg.15', 3, 'teste multi evidência', 'local_sufficient', 'prepared', ?)",
+            (session.id, frozen_now.isoformat()),
+        )
+        db_connection.execute(
+            "INSERT INTO generation_evidence(job_id, evidence_kind, source_chunk_id, rank) VALUES "
+            "('job-multi-local', 'local', 'cm1', 1), ('job-multi-local', 'local', 'cm2', 2)"
+        )
+    gen = GenerationService(db_connection, clock=lambda: frozen_now)
+    q = gen.commit(
+        "job-multi-local",
+        {
+            "statement": "Nos juizados especiais estaduais e federais, infrações de menor potencial ofensivo observam pena máxima de dois anos.",
+            "answer": "C",
+            "rationale": "Conforme art. 61 da Lei 9.099 e art. 2º da Lei 10.259, o limite é de dois anos.",
+            "construction_pattern": "afirmação direta",
+            "difficulty": 3,
+            "concept": "menor potencial ofensivo",
+            "decisive_expression": "dois anos",
+            "trap": "troca do teto de pena",
+            "distinction": "justiça estadual x federal",
+            "evidence_links": [
+                {"evidence_id": "cm1", "claim_key": "lei9099"},
+                {"evidence_id": "cm2", "claim_key": "lei10259"},
+            ],
+        },
+    )
+    grading = service.submit_answer(session.id, q.id, "C", 2, attempt_id="att-multi-local")
+    by_id = {ev.id: (ev.source, ev.page) for ev in grading.evidence}
+    assert by_id["cm1"] == ("Legislacao Oficial/L9099.pdf", 1)
+    assert by_id["cm2"] == ("Legislacao Oficial/L10259.pdf", 5)
+
+
+def test_chute_com_confianca_zero_nao_gera_dominio_100_por_cento(db_connection, frozen_now):
+    row = db_connection.execute(
+        "SELECT id, answer FROM questions WHERE status='validated' AND relevance='direct' LIMIT 1"
+    ).fetchone()
+    service = StudyService(db_connection, clock=lambda: frozen_now)
+    session = service.start_session("timed", 30, None)
+    service.submit_answer(session.id, row[0], row[1], 0, attempt_id="att-chute")
+    mastery = db_connection.execute(
+        "SELECT mastery FROM review_state WHERE question_id = ?", (row[0],)
+    ).fetchone()[0]
+    assert mastery <= 0.3
+    assert service.get_dashboard()["concepts"]["mastered"] == 0
+
+
+def test_timer_expirado_permite_corrigir_questao_ja_atribuida_e_encerra_sessao(db_connection, frozen_now):
+    clock = {"now": frozen_now}
+    service = StudyService(db_connection, clock=lambda: clock["now"])
+    session = service.start_session("timed", 10, None)
+    assigned = service.next_question(session.id)
+    assert assigned is not None
+
+    clock["now"] = frozen_now + timedelta(minutes=11)
+    result = service.submit_and_prepare(
+        session.id, assigned.id, "C", 2, attempt_id="att-after-timer"
+    )
+    assert result["grading"]["expected_answer"] in ("C", "E")
+    assert result["next_item"]["kind"] == "terminal"
+    assert db_connection.execute(
+        "SELECT status FROM study_sessions WHERE id = ?", (session.id,)
+    ).fetchone()[0] == "completed"
+
+
+def test_cobertura_edital_propaga_para_topicos_pai_quando_filhos_cobertos(db_connection, frozen_now):
+    with db_connection:
+        db_connection.execute(
+            "INSERT INTO questions(id, origin, discipline, topic_id, statement, answer, rationale, status, relevance, delivery_policy) "
+            "VALUES ('q-al61', 'adapted', 'conhecimentos_alagoas', 'al.6.1', 'Enunciado al 6.1 sobre manifestacoes culturais populares em Alagoas.', 'C', 'Fundamento valido.', 'validated', 'direct', 'replayable'), "
+            "('q-al62', 'adapted', 'conhecimentos_alagoas', 'al.6.2', 'Enunciado al 6.2 sobre patrimonio historico cultural alagoano.', 'C', 'Fundamento valido.', 'validated', 'direct', 'replayable')"
+        )
+    service = StudyService(db_connection, clock=lambda: frozen_now)
+    session = service.start_session("discipline", 30, ["conhecimentos_alagoas"])
+    service.submit_answer(session.id, "q-al61", "C", 2, attempt_id="att-al61")
+    assert db_connection.execute("SELECT covered FROM syllabus_topics WHERE id = 'al.6'").fetchone()[0] == 0
+    service.submit_answer(session.id, "q-al62", "C", 2, attempt_id="att-al62")
+    assert db_connection.execute("SELECT covered FROM syllabus_topics WHERE id = 'al.6'").fetchone()[0] == 1
+
+
+def test_end_session_devolve_ended_at_persistido(db_connection, frozen_now):
+    clock = {"now": frozen_now}
+    service = StudyService(db_connection, clock=lambda: clock["now"])
+    session = service.start_session("timed", 30, None)
+    first_end = service.end_session(session.id, "op-end-1")
+    clock["now"] = frozen_now + timedelta(minutes=5)
+    second_end = service.end_session(session.id, "op-end-2")
+    assert second_end["ended_at"] == first_end["ended_at"]
+
+
+def test_get_host_job_status_reseta_processing_expirado_para_pending_em_geracao_e_dissecacao(db_connection, frozen_now):
+    from pmal_study.generation import GenerationService
+
+    _seed_chunks(db_connection, frozen_now, ["leg.1"])
+    clock = {"now": frozen_now}
+    service = StudyService(db_connection, clock=lambda: clock["now"])
+    session = service.start_session("discipline", 30, ["legislacao_pmal"])
+
+    # 1. Geração
+    brief = GenerationService(db_connection, clock=lambda: clock["now"]).prepare(session.id)
+    gen_req = service.request_generation_job(brief.job_id)
+    service.claim_host_job(gen_req["request_id"])
+    assert service.get_host_job_status(gen_req["request_id"])["status"] == "processing"
+
+    # 2. Dissecação
+    q = db_connection.execute("SELECT id FROM questions WHERE status='validated' AND relevance='direct' LIMIT 1").fetchone()[0]
+    timed = service.start_session("timed", 30, None)
+    service.submit_answer(timed.id, q, "C", 2, attempt_id="att-diss-stale")
+    diss_req = service.request_dissection_job("att-diss-stale", "Por quê?", "req-diss-stale")
+    service.claim_host_job(diss_req["request_id"])
+    assert service.get_host_job_status(diss_req["request_id"])["status"] == "processing"
+
+    clock["now"] = frozen_now + timedelta(seconds=185)
+    assert service.get_host_job_status(gen_req["request_id"])["status"] == "pending"
+    assert service.get_host_job_status(diss_req["request_id"])["status"] == "pending"
+
+
+def test_fail_host_job_nao_sobrescreve_trabalho_ja_concluido(db_connection, frozen_now):
+    from pmal_study.generation import GenerationService
+
+    _seed_chunks(db_connection, frozen_now, ["leg.1"])
+    service = StudyService(db_connection, clock=lambda: frozen_now)
+    session = service.start_session("discipline", 30, ["legislacao_pmal"])
+    brief = GenerationService(db_connection, clock=lambda: frozen_now).prepare(session.id)
+    req = service.request_generation_job(brief.job_id)
+    service.claim_host_job(req["request_id"])
+    service.complete_generation_job(req["request_id"], _draft(brief.evidence[0].id, 1), model="teste")
+
+    with pytest.raises(DomainError) as exc:
+        service.fail_host_job(req["request_id"], "erro", "não pode sobrescrever")
+    assert exc.value.code == "host_job_closed"
+
+
+def test_commit_deduplica_evidence_links_repetidos(db_connection, frozen_now):
+    from pmal_study.generation import GenerationService
+
+    _seed_chunks(db_connection, frozen_now, ["leg.1"])
+    service = StudyService(db_connection, clock=lambda: frozen_now)
+    session = service.start_session("discipline", 30, ["legislacao_pmal"])
+    gen = GenerationService(db_connection, clock=lambda: frozen_now)
+    brief = gen.prepare(session.id)
+    draft = _draft(brief.evidence[0].id, 99)
+    draft["evidence_links"] = [
+        {"evidence_id": brief.evidence[0].id, "claim_key": "c1"},
+        {"evidence_id": brief.evidence[0].id, "claim_key": "c1"},
+    ]
+    q = gen.commit(brief.job_id, draft)
+    assert q.id
+
+
+def test_prepare_nao_repesca_conceito_cancelado_na_mesma_sessao(db_connection, frozen_now):
+    from pmal_study.generation import GenerationService
+
+    _seed_chunks(db_connection, frozen_now, ["leg.1", "leg.2"])
+    service = StudyService(db_connection, clock=lambda: frozen_now)
+    session = service.start_session("discipline", 30, ["legislacao_pmal"])
+    gen = GenerationService(db_connection, clock=lambda: frozen_now)
+    first = gen.prepare(session.id, 1)
+    req = service.request_generation_job(first.job_id)
+    service.fail_host_job(req["request_id"], "insufficient_evidence", "Sem evidência suficiente.")
+
+    second = gen.prepare(session.id, 1)
+    assert second.concept_key != first.concept_key

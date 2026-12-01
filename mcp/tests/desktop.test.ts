@@ -1,4 +1,5 @@
 import { EventEmitter } from "node:events";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { PassThrough, Writable } from "node:stream";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
@@ -8,12 +9,14 @@ import { describe, expect, it } from "vitest";
 import { CoreClient, DEFAULT_TIMEOUT_MS, resolveRunner, resolveTimeoutMs, workerCommand } from "../src/core-client.js";
 import { BUNDLED_PROJECT_ROOT, createPmalServer, parseDatabasePath, parseProjectRoot } from "../src/index.js";
 import { createToolCatalog } from "../src/tools.js";
+import { STUDY_URI } from "../src/ui-resource.js";
 
 describe("execução do worker no Claude Desktop", () => {
   it("resolve Python direto, uv com caminho e placeholders vazios", () => {
     expect(resolveRunner({ PMAL_PYTHON: " C:/Python312/python.exe " })).toEqual({ kind: "python", executable: "C:/Python312/python.exe" });
     expect(resolveRunner({ PMAL_UV: "/opt/uv" })).toEqual({ kind: "uv", executable: "/opt/uv" });
     expect(resolveRunner({ PMAL_PYTHON: "${user_config.python_path}", PMAL_UV: "" })).toEqual({ kind: "uv", executable: "uv" });
+    expect(resolveRunner({ PMAL_PYTHON: "C:/dir/${user_config.python_path}" })).toEqual({ kind: "uv", executable: "uv" });
     expect(resolveTimeoutMs({ PMAL_TIMEOUT_MS: "45000" })).toBe(45_000);
     expect(resolveTimeoutMs({ PMAL_TIMEOUT_MS: "x" })).toBe(DEFAULT_TIMEOUT_MS);
   });
@@ -84,5 +87,22 @@ describe("prompts e instruções", () => {
       await client.close();
       await server.close();
     }
+  });
+});
+
+describe("empacotamento e metadados do runtime", () => {
+  it("mantém bundled_runtime.json sincronizado com STUDY_URI e exclui artefatos locais no .mcpbignore", () => {
+    const repoRoot = path.resolve(import.meta.dirname, "../..");
+    const bundled = JSON.parse(readFileSync(path.join(repoRoot, "runtime/config/bundled_runtime.json"), "utf8"));
+    const mcpbIgnore = readFileSync(path.join(repoRoot, ".mcpbignore"), "utf8");
+    const gitIgnore = readFileSync(path.join(repoRoot, ".gitignore"), "utf8");
+
+    expect(bundled.interactive_ui).toBe(STUDY_URI);
+    for (const entry of ["pmal/", "scripts/", "skills/", "README.md", "ui/src/", "ui/tests/", "ui/node_modules/"]) {
+      expect(mcpbIgnore).toContain(entry);
+    }
+    expect(gitIgnore).toContain("pmal/");
+    const manifest = JSON.parse(readFileSync(path.join(repoRoot, "manifest.json"), "utf8"));
+    expect(manifest.tools.map((t: { name: string }) => t.name)).toContain("pmal_end_session");
   });
 });

@@ -102,7 +102,21 @@ LAW_TOPICS: dict[str, str] = {
     "9099": "leg.15", "10259": "leg.16", "14751": "leg.17",
 }
 
-_ARTICLE = re.compile(r"(?:^|\n|\s)Art\.?\s*(\d{1,3})(?:\s*[º°o](?![a-z]))?", re.IGNORECASE)
+_ARTICLE_LINE = re.compile(
+    r"(?im)^\s*Art\.?\s*(\d{1,3})(?:\s*[º°o](?![a-z]))?(?:\s*[.\-–—]|\s+(?=[A-ZÁÀÂÃÉÊÍÓÔÕÚÇ]))"
+)
+_ARTICLE_AFTER_UPPER_HEADING = re.compile(
+    r"(?m)^[A-ZÁÀÂÃÉÊÍÓÔÕÚÇ0-9\s\-–—]{3,}?\s+Art\.?\s*(\d{1,3})(?:\s*[º°o](?![a-z]))?\s*\."
+)
+
+# Artigos da CF/88 com reflexo direto nos princípios penais e processuais militares do edital.
+CONSTITUTION_ARTICLE_TOPICS: dict[int, tuple[str, str]] = {
+    5: ("direito_penal_militar", "dpm.16"),
+    42: ("direito_penal_militar", "dpm.16"),
+    124: ("direito_processual_penal_militar", "dppm.21"),
+    125: ("direito_processual_penal_militar", "dppm.21"),
+    142: ("direito_penal_militar", "dpm.16"),
+}
 
 
 def normalize(value: str) -> str:
@@ -130,8 +144,19 @@ def law_topic(relative_path: str) -> str | None:
 
 
 def first_article(text: str) -> int | None:
-    match = _ARTICLE.search(text[:600])
+    snippet = text[:600]
+    match = _ARTICLE_LINE.search(snippet) or _ARTICLE_AFTER_UPPER_HEADING.search(snippet)
     return int(match.group(1)) if match else None
+
+
+def is_constitution_document(relative_path: str) -> bool:
+    filename = normalize(relative_path).rsplit("/", 1)[-1]
+    compact = re.sub(r"[\s.\-_]", "", filename)
+    return "cf1988" in compact or "cf88" in compact or "constituicaofederal" in compact
+
+
+def constitution_topic(article: int) -> tuple[str, str] | None:
+    return CONSTITUTION_ARTICLE_TOPICS.get(article)
 
 
 def topic_for_article(discipline: str, article: int) -> tuple[bool, str | None]:

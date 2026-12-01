@@ -14,7 +14,7 @@ _SAVEPOINT_SEQUENCE = count(1)
 
 
 def _is_authoritative_database(path: Path) -> bool:
-    return path.name == "pmal-study.db" and path.parent.name == ".pmal-study"
+    return path.name in {"pmal-study.db", "pmal-progresso.db"}
 
 
 def _backup_before_migration(path: Path, target_version: int) -> Path | None:
@@ -67,6 +67,7 @@ def open_database(path: Path) -> sqlite3.Connection:
             deterministic=True,
         )
         connection.execute("PRAGMA foreign_keys = ON")
+        connection.execute("PRAGMA busy_timeout = 5000")
         journal_mode = "WAL" if _is_authoritative_database(database_path) else "DELETE"
         connection.execute(f"PRAGMA journal_mode = {journal_mode}")
 
