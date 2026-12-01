@@ -1,9 +1,10 @@
 import { createServer } from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { McpServer } from "@modelcontextprotocol/server";
+import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
+import { NodeStreamableHTTPServerTransport } from "@modelcontextprotocol/node";
+import { z } from "zod";
 import { CoreClient } from "./core-client.js";
 import { createToolCatalog } from "./tools.js";
 import { registerDashboardResource } from "./ui-resource.js";
@@ -34,7 +35,7 @@ export function parseTransport(argv) {
     return value;
 }
 export function createPmalServer(projectRoot, options = {}) {
-    const server = new McpServer({ name: "treinador-pmal-oficial", version: "0.3.1" }, {
+    const server = new McpServer({ name: "treinador-pmal-oficial", version: "0.5.0" }, {
         instructions: SERVER_INSTRUCTIONS,
     });
     const ownsCore = !options.core;
@@ -43,7 +44,9 @@ export function createPmalServer(projectRoot, options = {}) {
         registerDashboardResource(server);
     registerPrompts(server);
     for (const entry of createToolCatalog(core, { includeRender: options.includeUi !== false })) {
-        server.registerTool(entry.name, entry.definition, async (input) => entry.handler(input));
+        const { inputSchema, outputSchema, ...definition } = entry.definition;
+        server.registerTool(entry.name, { ...definition, inputSchema: z.object(inputSchema),
+            ...(outputSchema ? { outputSchema: z.object(outputSchema) } : {}) }, async (input) => entry.handler(input));
     }
     const close = server.close.bind(server);
     server.close = async () => {
@@ -54,9 +57,23 @@ export function createPmalServer(projectRoot, options = {}) {
     return server;
 }
 export function startHttpServer(projectRoot, port, options = {}) {
+    const cleanups = new Set();
     const sharedCore = new CoreClient(projectRoot, undefined, options.databasePath);
     const httpServer = createServer(async (request, response) => {
-        const url = new URL(request.url ?? "/", `http://${request.headers.host ?? "localhost"}`);
+        const address = httpServer.address();
+        const actualPort = address && typeof address !== "string" ? address.port : port;
+        const allowedHosts = new Set([`127.0.0.1:${actualPort}`, `localhost:${actualPort}`]);
+        const origin = request.headers.origin;
+        if (!allowedHosts.has(request.headers.host ?? "") ||
+            (origin !== undefined && ![...allowedHosts].some((host) => origin === `http://${host}`))) {
+            response.writeHead(403).end("Forbidden");
+            return;
+        }
+        const url = new URL(request.url ?? "/", `http://127.0.0.1:${actualPort}`);
+        if (origin) {
+            response.setHeader("Access-Control-Allow-Origin", origin);
+            response.setHeader("Vary", "Origin");
+        }
         if (request.method === "GET" && url.pathname === "/") {
             response.writeHead(200, { "content-type": "text/plain; charset=utf-8" });
             response.end("Treinador PMAL Oficial MCP");
@@ -64,25 +81,31 @@ export function startHttpServer(projectRoot, port, options = {}) {
         }
         if (request.method === "OPTIONS" && url.pathname === "/mcp") {
             response.writeHead(204, {
-                "Access-Control-Allow-Origin": "*",
                 "Access-Control-Allow-Methods": "POST, GET, DELETE, OPTIONS",
-                "Access-Control-Allow-Headers": "content-type, mcp-session-id",
+                "Access-Control-Allow-Headers": "content-type, mcp-session-id, mcp-protocol-version, last-event-id",
                 "Access-Control-Expose-Headers": "Mcp-Session-Id",
             });
             response.end();
             return;
         }
         if (url.pathname === "/mcp" && ["POST", "GET", "DELETE"].includes(request.method ?? "")) {
-            response.setHeader("Access-Control-Allow-Origin", "*");
             response.setHeader("Access-Control-Expose-Headers", "Mcp-Session-Id");
             const server = createPmalServer(projectRoot, { ...options, core: sharedCore });
-            const transport = new StreamableHTTPServerTransport({
+            const transport = new NodeStreamableHTTPServerTransport({
                 sessionIdGenerator: undefined,
                 enableJsonResponse: true,
             });
             response.on("close", () => {
-                void transport.close();
-                void server.close();
+                const cleanup = (async () => {
+                    try {
+                        await transport.close();
+                    }
+                    finally {
+                        await server.close();
+                    }
+                })();
+                cleanups.add(cleanup);
+                void cleanup.then(() => cleanups.delete(cleanup), () => cleanups.delete(cleanup));
             });
             try {
                 await server.connect(transport);
@@ -100,7 +123,13 @@ export function startHttpServer(projectRoot, port, options = {}) {
         void sharedCore.close();
     });
     httpServer.listen(port, "127.0.0.1");
-    return httpServer;
+    return Object.assign(httpServer, {
+        async shutdown() {
+            await new Promise((resolve, reject) => httpServer.close((error) => error ? reject(error) : resolve()));
+            await Promise.all([...cleanups]);
+            await sharedCore.close();
+        },
+    });
 }
 const isEntryPoint = process.argv[1]
     ? path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)

@@ -392,16 +392,26 @@ def test_grading_result_multiplas_evidencias_locais_preserva_fonte_e_pagina_de_c
         )
     service = StudyService(db_connection, clock=lambda: frozen_now)
     session = service.start_session("discipline", 30, ["legislacao_pmal"])
+    with db_connection:
+        db_connection.execute(
+            "INSERT INTO generation_jobs(id, session_id, discipline, topic_id, concept_key, difficulty, "
+            "pedagogical_reason, update_policy, status, prepared_at) VALUES ('job-multi-local', ?, 'legislacao_pmal', "
+            "'leg.15', 'multi:leg.15', 3, 'teste multi evidência', 'local_sufficient', 'prepared', ?)",
+            (session.id, frozen_now.isoformat()),
+        )
+        db_connection.execute(
+            "INSERT INTO generation_evidence(job_id, evidence_kind, source_chunk_id, rank) VALUES "
+            "('job-multi-local', 'local', 'cm1', 1), ('job-multi-local', 'local', 'cm2', 2)"
+        )
     gen = GenerationService(db_connection, clock=lambda: frozen_now)
-    brief = gen.prepare(session.id, 1)
     q = gen.commit(
-        brief.job_id,
+        "job-multi-local",
         {
             "statement": "Nos juizados especiais estaduais e federais, infrações de menor potencial ofensivo observam pena máxima de dois anos.",
             "answer": "C",
             "rationale": "Conforme art. 61 da Lei 9.099 e art. 2º da Lei 10.259, o limite é de dois anos.",
             "construction_pattern": "afirmação direta",
-            "difficulty": brief.difficulty,
+            "difficulty": 3,
             "concept": "menor potencial ofensivo",
             "decisive_expression": "dois anos",
             "trap": "troca do teto de pena",
@@ -436,12 +446,12 @@ def test_timer_expirado_permite_corrigir_questao_ja_atribuida_e_encerra_sessao(d
     clock = {"now": frozen_now}
     service = StudyService(db_connection, clock=lambda: clock["now"])
     session = service.start_session("timed", 10, None)
-    prepared = service.prepare_next_item(session.id)
-    assert prepared.question is not None
+    assigned = service.next_question(session.id)
+    assert assigned is not None
 
     clock["now"] = frozen_now + timedelta(minutes=11)
     result = service.submit_and_prepare(
-        session.id, prepared.question.id, "C", 2, attempt_id="att-after-timer"
+        session.id, assigned.id, "C", 2, attempt_id="att-after-timer"
     )
     assert result["grading"]["expected_answer"] in ("C", "E")
     assert result["next_item"]["kind"] == "terminal"

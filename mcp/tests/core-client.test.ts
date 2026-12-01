@@ -17,6 +17,14 @@ function fakeWorker(onRequest: (text: string, stdout: PassThrough) => void): Chi
 }
 
 describe("CoreClient persistente", () => {
+  it("respeita a pasta de dados mesmo sem banco-semente", () => {
+    const temporary = mkdtempSync(path.join(os.tmpdir(), "pmal-no-seed-"));
+    try {
+      const data = path.join(temporary, "state");
+      expect(initializeBundledDatabase(path.join(temporary, "runtime"), data))
+        .toBe(path.join(data, "pmal-study.db"));
+    } finally { rmSync(temporary, { recursive: true, force: true }); }
+  });
   it("reutiliza o mesmo worker Python entre chamadas aquecidas", async () => {
     const temporary = mkdtempSync(path.join(os.tmpdir(), "pmal-worker-"));
     const packagedRoot = path.resolve(import.meta.dirname, "../../runtime");

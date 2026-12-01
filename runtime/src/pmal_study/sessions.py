@@ -877,6 +877,11 @@ class StudyService:
             """,
             (available[0],),
         ).fetchone()
+        with transaction(self.connection):
+            self.connection.execute(
+                "INSERT OR IGNORE INTO session_questions(session_id, question_id, assigned_at) VALUES (?, ?, ?)",
+                (session_id, row[0], self._now().isoformat()),
+            )
         return PublicQuestion(
             id=row[0],
             discipline=Discipline(row[1]),

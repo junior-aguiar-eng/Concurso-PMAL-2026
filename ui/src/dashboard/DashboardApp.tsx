@@ -416,7 +416,7 @@ export function Dashboard({
 }
 
 const defaultAppFactory = (): DashboardAppLike =>
-  new App({ name: "pmal-dashboard", version: "0.3.1" }, {}, { autoResize: true }) as unknown as DashboardAppLike;
+  new App({ name: "pmal-dashboard", version: "0.5.0" }, {}, { autoResize: true }) as unknown as DashboardAppLike;
 
 export function HostDashboard({
   appFactory = defaultAppFactory,

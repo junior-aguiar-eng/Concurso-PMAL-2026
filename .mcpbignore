@@ -7,6 +7,7 @@
 **/.venv/
 **/__pycache__/
 **/.pytest_cache/
+**/pmal-progresso*.db
 runtime/tests/
 runtime/uv.lock
 mcp/tests/
@@ -19,6 +20,7 @@ mcp/package-lock.json
 docs/
 clients/
 pmal/
+dist/
 scripts/
 skills/
 README.md

@@ -8,36 +8,37 @@ on:
 
 jobs:
   test-python:
-    name: Testes Python (Runtime - ${{ matrix.os }})
+    name: Testes Python (Runtime)
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
+        python: ['3.12', '3.14']
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout do código
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Instalar uv
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@v10.4.0
         with:
           enable-cache: true
 
       - name: Configurar Python
-        run: uv python install 3.12
+        run: uv python install ${{ matrix.python }}
 
       - name: Executar testes com pytest
-        run: uv run --project runtime pytest runtime/tests -v
+        run: uv run --project runtime --python ${{ matrix.python }} --locked pytest runtime/tests -v
 
   test-ui:
     name: Testes e Build da UI
     runs-on: ubuntu-latest
     steps:
       - name: Checkout do código
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Configurar Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
@@ -61,25 +62,26 @@ jobs:
           git diff --exit-code ui/dist
 
   test-node:
-    name: Testes Node e E2E (MCP Server - ${{ matrix.os }})
+    name: Testes Node e E2E (MCP Server)
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
+        node: [22, 24, 26]
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout do código
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Configurar Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version: ${{ matrix.node }}
           cache: npm
           cache-dependency-path: mcp/package-lock.json
 
       - name: Instalar uv (necessário para testes do MCP com core Python)
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@v10.4.0
 
       - name: Configurar Python
         run: uv python install 3.12
@@ -88,14 +90,24 @@ jobs:
         working-directory: mcp
         run: npm ci
 
-      - name: Verificar tipos
+      - name: Verificar tipos e compilar MCP Server
         working-directory: mcp
-        run: npm run typecheck
-
-      - name: Compilar MCP Server
-        working-directory: mcp
-        run: npm run build
+        run: |
+          npm run typecheck
+          npm run build
 
       - name: Executar testes com vitest (incluindo E2E stdio)
         working-directory: mcp
         run: npm test
+
+      - name: Auditar dependências MCP
+        working-directory: mcp
+        run: npm audit --audit-level=low
+
+      - name: Gerar pacotes e verificar instalação isolada
+        if: matrix.node == 26 && matrix.os == 'ubuntu-latest'
+        run: |
+          npm --prefix ui ci
+          uv run --project runtime --locked python clients/chatgpt/build_plugin.py
+          uv run --project runtime --locked python scripts/build_desktop_extension.py
+          uv run --project runtime --locked python scripts/verify_packages.py --chatgpt clients/chatgpt/dist/treinador-pmal-chatgpt-1.2.1.zip --desktop dist/treinador-pmal-oficial-0.5.0.mcpb

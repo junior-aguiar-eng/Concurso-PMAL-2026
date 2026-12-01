@@ -33,9 +33,12 @@ htmlcov/
 .DS_Store
 Thumbs.db
 
-# Pacote da extensão Claude Desktop
+# Pacote da extensão Claude Desktop e diretórios locais
 *.mcpb
 tmp/
 runtime/tmp/
+runtime/tmp-pytest/
 pmal/
 .pmal-study/
+dist/
+clients/chatgpt/dist/

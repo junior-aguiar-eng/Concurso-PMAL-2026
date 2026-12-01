@@ -3,8 +3,8 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { Client } from "@modelcontextprotocol/client";
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { DASHBOARD_URI, STUDY_URI } from "../src/ui-resource.js";
@@ -19,7 +19,7 @@ describe("ciclo de vida E2E integrado via stdio", () => {
     cleanups.length = 0;
   });
 
-  it("executa sessão completa do painel até exportação e leitura dos recursos UI", async () => {
+  it("executa sessão completa do painel (incluindo geração, dissecação, exemplar, encerramento, exportação e UI)", async () => {
     const repoRoot = path.resolve(import.meta.dirname, "../..");
     const tempDir = await mkdtemp(path.join(os.tmpdir(), "pmal-e2e-"));
     cleanups.push(async () => {
@@ -55,7 +55,7 @@ describe("ciclo de vida E2E integrado via stdio", () => {
 
     await client.connect(transport);
 
-    // 1. Abrir painel em banco limpo em PMAL_DATA_DIR (sem seed)
+    // 1. Abrir painel em banco limpo em PMAL_DATA_DIR (com acervo curado embutido)
     const opened = await client.callTool({ name: "pmal_open_study_panel", arguments: {} });
     expect(opened.isError).not.toBe(true);
     const openedData = opened.structuredContent as { phase: string; session: unknown };
@@ -72,20 +72,69 @@ describe("ciclo de vida E2E integrado via stdio", () => {
     const startedData = started.structuredContent as {
       phase: string;
       session: { session_id: string };
-      question: { id: string; statement: string; discipline: string; origin_label: string } & Record<string, unknown>;
+      question: ({ id: string; statement: string; discipline: string; origin_label: string } & Record<string, unknown>) | null;
+      generation_request?: { request_id: string; kind: string; status: string } | null;
     };
-    expect(startedData.phase).toBe("question");
     expect(startedData.session.session_id).toBeTruthy();
-    expect(startedData.question.statement.length).toBeGreaterThan(10);
-    expect("answer" in startedData.question).toBe(false);
-    expect("rationale" in startedData.question).toBe(false);
+
+    let activeQuestion = startedData.question;
+    if (startedData.phase === "generation" && startedData.generation_request) {
+      const genReqId = startedData.generation_request.request_id;
+      const genClaimed = await client.callTool({
+        name: "pmal_claim_host_job",
+        arguments: { request_id: genReqId },
+      });
+      expect(genClaimed.isError).not.toBe(true);
+      const genContext = genClaimed.structuredContent as {
+        generation_brief: { evidence: Array<{ id: string }>; difficulty: number; concept_key: string };
+      };
+      const firstEvidenceId = genContext.generation_brief.evidence[0]?.id;
+      expect(firstEvidenceId).toBeTruthy();
+
+      const genCompleted = await client.callTool({
+        name: "pmal_complete_generation_job",
+        arguments: {
+          request_id: genReqId,
+          model: "e2e-test-model",
+          draft: {
+            statement: "Em conformidade com o regime normativo aplicável à Polícia Militar de Alagoas, o dispositivo analisado incide diretamente na hipótese concreta descrita.",
+            answer: "C",
+            rationale: "A assertiva reproduz corretamente a regra extraída da evidência oficial vinculada ao caso concreto.",
+            construction_pattern: "aplicacao_direta",
+            difficulty: genContext.generation_brief.difficulty,
+            concept: genContext.generation_brief.concept_key,
+            decisive_expression: "incide diretamente na hipótese concreta",
+            trap: "Trocar regra geral por exceção inexistente.",
+            distinction: "Distinção entre incidência normativa direta e exceção legal.",
+            evidence_links: [{ evidence_id: firstEvidenceId!, claim_key: "fundamento_principal" }],
+          },
+        },
+      });
+      expect(genCompleted.isError).not.toBe(true);
+      const genStatus = await client.callTool({
+        name: "pmal_get_host_job_status",
+        arguments: { request_id: genReqId },
+      });
+      expect(genStatus.isError).not.toBe(true);
+      const statusData = genStatus.structuredContent as {
+        status: string;
+        result: { id: string; statement: string; discipline: string; origin_label: string } & Record<string, unknown>;
+      };
+      expect(statusData.status).toBe("completed");
+      activeQuestion = statusData.result;
+    }
+
+    expect(activeQuestion).toBeTruthy();
+    expect(activeQuestion!.statement.length).toBeGreaterThan(10);
+    expect("answer" in activeQuestion!).toBe(false);
+    expect("rationale" in activeQuestion!).toBe(false);
 
     // 3. Responder e preparar próxima questão
     const submitted = await client.callTool({
       name: "pmal_submit_and_prepare",
       arguments: {
         session_id: startedData.session.session_id,
-        question_id: startedData.question.id,
+        question_id: activeQuestion!.id,
         answer: "C",
         confidence: 2,
         attempt_id: "att-e2e-1",
@@ -157,25 +206,25 @@ describe("ciclo de vida E2E integrado via stdio", () => {
     // 5. Aprovar e revogar exemplar
     const approved = await client.callTool({
       name: "pmal_set_exemplar",
-      arguments: { question_id: startedData.question.id, action: "approve" },
+      arguments: { question_id: activeQuestion!.id, action: "approve" },
     });
     expect(approved.isError).not.toBe(true);
     expect(approved.structuredContent).toMatchObject({
-      question_id: startedData.question.id,
+      question_id: activeQuestion!.id,
       state: "approved",
     });
 
     const revoked = await client.callTool({
       name: "pmal_set_exemplar",
       arguments: {
-        question_id: startedData.question.id,
+        question_id: activeQuestion!.id,
         action: "revoke",
         reason: "teste e2e",
       },
     });
     expect(revoked.isError).not.toBe(true);
     expect(revoked.structuredContent).toMatchObject({
-      question_id: startedData.question.id,
+      question_id: activeQuestion!.id,
       state: "revoked",
     });
 
@@ -208,5 +257,5 @@ describe("ciclo de vida E2E integrado via stdio", () => {
     expect(dashItem?.mimeType).toBe("text/html;profile=mcp-app");
     expect(studyItem && "text" in studyItem ? studyItem.text : "").toContain('id="root"');
     expect(dashItem && "text" in dashItem ? dashItem.text : "").toContain('id="root"');
-  }, 45_000);
+  }, 60_000);
 });

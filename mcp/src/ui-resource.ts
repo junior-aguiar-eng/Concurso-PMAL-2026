@@ -4,7 +4,7 @@ import {
   registerAppResource,
   RESOURCE_MIME_TYPE,
 } from "@modelcontextprotocol/ext-apps/server";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 
 export const DASHBOARD_URI = "ui://pmal/dashboard/v1.html";
 export const STUDY_URI = "ui://pmal/study/v4.html";

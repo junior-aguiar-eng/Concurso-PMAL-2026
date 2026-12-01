@@ -833,7 +833,7 @@ export function StudyEnvironment({
 }
 
 const defaultStudyAppFactory = (): StudyAppLike =>
-  new App({ name: "pmal-study", version: "0.3.1" }, {}, { autoResize: true }) as unknown as StudyAppLike;
+  new App({ name: "pmal-study", version: "0.5.0" }, {}, { autoResize: true }) as unknown as StudyAppLike;
 
 export function HostStudy({
   appFactory = defaultStudyAppFactory,

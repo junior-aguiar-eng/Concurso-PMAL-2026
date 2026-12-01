@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from pmal_study.db import transaction
+from pmal_study.bundled_corpus import import_bundled_corpus
 from pmal_study.question_import import import_questions
 from pmal_study.syllabus import import_syllabus
 
@@ -30,8 +31,10 @@ def bootstrap_bundled_runtime(root: Path, connection: sqlite3.Connection) -> boo
 
     marker = Path(root) / "config" / "bundled_runtime.json"
     if not marker.exists():
+        import_bundled_corpus(root, connection)
         return False
     if connection.execute("SELECT count(*) FROM questions").fetchone()[0] > 0:
+        import_bundled_corpus(root, connection)
         return False
     project_root = Path(root).resolve()
     records = _records(project_root)
@@ -85,4 +88,5 @@ def bootstrap_bundled_runtime(root: Path, connection: sqlite3.Connection) -> boo
 
     for path in sorted((project_root / "corpus" / "questions" / "reviewed").glob("*.jsonl")):
         import_questions(path, connection)
+    import_bundled_corpus(project_root, connection)
     return True

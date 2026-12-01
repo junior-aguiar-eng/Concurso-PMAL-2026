@@ -1,0 +1,176 @@
+{
+  "checked_at": "2026-09-30",
+  "preferred_statute_file": "lei-5346-1992-cbm.pdf",
+  "full_statute_text": "lei-5346-1992-cbm.txt",
+  "active_derivative": "lei-5346-1992-cbm-active.txt",
+  "conservative_study_derivative": "lei-5346-1992-cbm-study.txt",
+  "derivative_method": "PyMuPDF rawdict, preserve text spans >=10.5pt, remove 8.04pt historical/editorial notes and headers; explicit revocation replaces revoked paragraph content with source marker. No substantive text detected as stricken using black-horizontal-line intersection of glyph mid-area. Audit logs source pages.",
+  "limitations": [
+    "Active derivative is typography-filtered, not a certified fully current consolidation. Compilation includes substantive conflicts/obsolete residuals; full PDF preserved without edits.",
+    "CBM compilation header mistakenly lists Lei 9.393 de 29/10/2024 as amendment. Actual official Lei 9.393 is citizenship honor and dated30/10/2024; no statute amendment. Do not rely on that header claim.",
+    "Art.54 c retains obsolete age limits below new72-year rule in art.54 I; inactivation statutes must be read with Lei8.671/2022 and Lei9.381/2024. Study derivative excludes arts.50–63.",
+    "Art.103 sole paragraph retains expression com idade inferior a trinta(30)dias although compilation notes ADI7542 reduction. Study derivative excludes arts.102/103 pending independent constitutional cotejo.",
+    "Full compilation still contains historical REDAÇÃO ORIGINAL and prior-text blocks; use full text as archival reference, never as automatically current quiz evidence.",
+    "Art7 entry-age conflict: Lei7657/2014 changes7§1II/III from18–30 to18–40, but CBM recent compilation omits it and states18–30. Possible constitutional invalidation not independently verified. Study excludesart7.",
+    "Currentness search covered all3986 SAPL normative records up to17/09/2026, checking ementa/indexacao and relevant later military-laws full texts. SAPL is not comprehensive full-text search and lacks Executive decrees; cannot establish exhaustive absence of later amendments.",
+    "RDPMAL supplied by CBM:26pages, articles1–107, complete AnexoI with5models. Does not include separate enacting decree preamble. No subsequent modifying decree was identified; current status not conclusively verified because Executive/PMAL sites returned503.",
+    "Lei8126 official PDF is scanned; OCR eng derivative contains recognition errors and is historical, entirely revoked by Lei9381/2024."
+  ],
+  "study_excluded_articles": [
+    {
+      "article": 7,
+      "reason": "entry_age_conflict_Lei7657_vs_current_CBM"
+    },
+    {
+      "article": 50,
+      "reason": "inactivity_requires_SPSM_2022_and_2024_cotejo"
+    },
+    {
+      "article": 51,
+      "reason": "inactivity_requires_SPSM_2022_and_2024_cotejo"
+    },
+    {
+      "article": 52,
+      "reason": "inactivity_requires_SPSM_2022_and_2024_cotejo"
+    },
+    {
+      "article": 53,
+      "reason": "inactivity_requires_SPSM_2022_and_2024_cotejo"
+    },
+    {
+      "article": 54,
+      "reason": "inactivity_requires_SPSM_2022_and_2024_cotejo"
+    },
+    {
+      "article": 55,
+      "reason": "inactivity_requires_SPSM_2022_and_2024_cotejo"
+    },
+    {
+      "article": 56,
+      "reason": "inactivity_requires_SPSM_2022_and_2024_cotejo"
+    },
+    {
+      "article": 57,
+      "reason": "inactivity_requires_SPSM_2022_and_2024_cotejo"
+    },
+    {
+      "article": 58,
+      "reason": "inactivity_requires_SPSM_2022_and_2024_cotejo"
+    },
+    {
+      "article": 59,
+      "reason": "inactivity_requires_SPSM_2022_and_2024_cotejo"
+    },
+    {
+      "article": 60,
+      "reason": "inactivity_requires_SPSM_2022_and_2024_cotejo"
+    },
+    {
+      "article": 61,
+      "reason": "inactivity_requires_SPSM_2022_and_2024_cotejo"
+    },
+    {
+      "article": 62,
+      "reason": "inactivity_requires_SPSM_2022_and_2024_cotejo"
+    },
+    {
+      "article": 63,
+      "reason": "inactivity_requires_SPSM_2022_and_2024_cotejo"
+    },
+    {
+      "article": 102,
+      "reason": "parental_leave_requires_constitutional_case_review"
+    },
+    {
+      "article": 103,
+      "reason": "parental_leave_requires_constitutional_case_review"
+    }
+  ],
+  "verified_modifications": [
+    {
+      "law": "9392/2024",
+      "date": "2024-10-29",
+      "statute_targets": [
+        "71 caput",
+        "54 VII"
+      ],
+      "other_targets": [
+        "8671/2022 art5 sole paragraph added",
+        "8671/2022 art28 revoked"
+      ],
+      "notes": "Header CBM wrongly9393; body correctly9392, but art71 amendment date is wrongly29/11 instead of29/10. Lei9392 art5 also misstates original statute year2004 instead of1992; preserve original source, annotate discrepancy."
+    },
+    {
+      "law": "7930/2017",
+      "date": "2017-10-04",
+      "statute_targets": [
+        "7 §4 I II"
+      ],
+      "notes": "Art1 and art2 II and art4 vetoed; SAPL notes maintained partial veto13/03/2019; PDF footer has inconsistent publication26/09/2017 before lawdate, API says05/10/2017."
+    },
+    {
+      "law": "8126/2019",
+      "date": "2019-07-11",
+      "statute_targets": [
+        "51 I"
+      ],
+      "notes": "Entire law expressly revoked by9381/2024 art6."
+    },
+    {
+      "law": "8209/2019",
+      "date": "2019-12-04",
+      "statute_targets": [
+        "51 II revoked"
+      ],
+      "notes": "Also revokes Lei7126/2009 art4III; primarily promotion-law6514 amendments."
+    },
+    {
+      "law": "8409/2021",
+      "date": "2021-05-03",
+      "statute_targets": [
+        "7 VIII IX X",
+        "134-A"
+      ],
+      "notes": "PDF footer publication04/05/2021 disagrees with API03/05/2021."
+    },
+    {
+      "law": "8671/2022",
+      "date": "2022-06-07",
+      "statute_targets": [
+        "54 I amended",
+        "54 I a b revoked"
+      ],
+      "notes": "SPSM governs inactivation and pension; art23 sole paragraph preserves Estatuto only insofar as nonconflicting; art26 amended54I; art32 repeals54Iab; art27 later revoked by9381/2024."
+    },
+    {
+      "law": "9381/2024",
+      "date": "2024-10-21",
+      "statute_targets": [
+        "51 I",
+        "51 II-A II-B §5",
+        "54 I",
+        "118 III"
+      ],
+      "other_targets": [
+        "8671/2022 art6 caput amended",
+        "8671/2022 art27 revoked",
+        "8126/2019 entirely revoked"
+      ],
+      "notes": "Full2pages, effective publication21/10/2024."
+    }
+  ],
+  "later_related_laws_checked": [
+    {
+      "law": "9690/2025",
+      "result": "Amends6514 art5§2V promotions; no express direct amendment of Estatuto orRDPMAL."
+    },
+    {
+      "law": "9905/2026",
+      "result": "CBM organizational/establishment statute; references5346 arts13 and entry schooling until federal14751 transition; no express direct amendment of Estatuto orRDPMAL."
+    },
+    {
+      "law": "9979/2026",
+      "result": "AmendsPMAL establishment Lei8669/2022 and adds schooling transition under federal14751; no express direct amendment of Estatuto orRDPMAL."
+    }
+  ]
+}

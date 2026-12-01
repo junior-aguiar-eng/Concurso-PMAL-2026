@@ -8,12 +8,12 @@ repositório. O acervo de leis vem de uma pasta de PDFs oficiais e/ou do banco-s
   python clients/chatgpt/build_plugin.py --seed C:/caminho/pmal-study-seed.db
 
 --leis indexa cada PDF da pasta (sem subpastas) como cópia oficial de norma; requer o pacote
-pypdf, instalado automaticamente se ausente. O tópico do edital decorre do número da lei no
+pypdf pelo grupo opcional pdf do uv. O tópico do edital decorre do número da lei no
 nome do arquivo (ex.: L9099.pdf); CPM e CPPM devem conter DEL1001/DEL1002 no nome.
 
 O banco-semente passa por scripts/build_public_seed.py: mantém o texto integral das normas
 oficiais, do edital e das provas e remove o texto de material didático de terceiros.
-Use --manter-didatico para embutir o banco completo (uso estritamente pessoal).
+Histórico, questões pessoais e textos didáticos são removidos da cópia distribuída.
 """
 
 from __future__ import annotations
@@ -22,11 +22,11 @@ import argparse
 import gzip
 import importlib.util
 import json
+import math
 import os
 import shutil
 import sqlite3
 from contextlib import closing
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -44,31 +44,7 @@ def _public_seed(source: Path, target: Path) -> dict[str, int]:
     module = importlib.util.module_from_spec(spec)
     assert spec.loader is not None
     spec.loader.exec_module(module)
-    # Banco de uso (com histórico) referencia trechos didáticos em evidências de questões e
-    # gerações; build_public_seed apaga esses trechos com chaves estrangeiras ativas.
-    # Remove antes, numa cópia, as referências aos trechos que serão apagados.
-    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temporary:
-        working = Path(temporary) / "seed.db"
-        shutil.copyfile(source, working)
-        with closing(sqlite3.connect(working)) as connection:
-            documents = connection.execute("SELECT id, relative_path FROM source_documents").fetchall()
-            private = [
-                document_id for document_id, relative_path in documents
-                if not module.is_public(relative_path, {
-                    row[0] for row in connection.execute(
-                        "SELECT DISTINCT authority FROM source_chunks WHERE document_id = ?", (document_id,)
-                    )
-                })
-            ]
-            with connection:
-                for document_id in private:
-                    for table in ("generation_evidence", "question_evidence", "exam_item_sources"):
-                        connection.execute(
-                            f"DELETE FROM {table} WHERE source_chunk_id IN "
-                            "(SELECT id FROM source_chunks WHERE document_id = ?)",
-                            (document_id,),
-                        )
-        return module.build(working, target)
+    return module.build(source, target)
 
 
 # Nomes sem número de lei que o mapeamento de tópicos não reconhece.
@@ -96,10 +72,8 @@ def _staged_name(filename: str) -> str:
 def _pdf_reader():
     try:
         from pypdf import PdfReader  # noqa: PLC0415
-    except ImportError:
-        print("Instalando pypdf (leitura de PDF)...")
-        subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "pypdf"], check=True)
-        from pypdf import PdfReader  # noqa: PLC0415
+    except ImportError as error:
+        raise SystemExit("Para indexar PDFs, use: uv run --project runtime --group pdf python clients/chatgpt/build_plugin.py --leis PASTA") from error
     return PdfReader
 
 
@@ -229,6 +203,10 @@ def _split_seed(database: Path, part_mb: float) -> list[Path]:
 
 
 def build(seed: Path | None, laws: Path | None, keep_didactic: bool, output: Path, part_mb: float = 4) -> Path:
+    if not math.isfinite(part_mb) or not 0 < part_mb <= 4:
+        raise ValueError("O tamanho de cada parte deve estar entre 0 e 4 MB.")
+    if keep_didactic:
+        raise ValueError("Pacotes distribuíveis não podem incluir material didático pessoal.")
     manifest = json.loads((HERE / "plugin.json").read_text(encoding="utf-8"))
     version = manifest["version"]
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temporary:
@@ -240,24 +218,28 @@ def build(seed: Path | None, laws: Path | None, keep_didactic: bool, output: Pat
                         ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
         shutil.copytree(REPO / "runtime" / "config", runtime / "config")
         shutil.copytree(REPO / "runtime" / "corpus" / "questions", runtime / "corpus" / "questions")
+        offline = REPO / "runtime" / "corpus" / "offline"
+        if offline.is_dir():
+            shutil.copytree(offline, runtime / "corpus" / "offline")
         shutil.copyfile(HERE / "plugin.json", stage / "plugin.json")
 
         target = runtime / "corpus" / "pmal-study-seed.db"
         if seed:
-            if keep_didactic:
-                shutil.copyfile(seed, target)
-                print("Banco-semente completo embutido (inclui material didático).")
-            else:
-                print("Banco-semente filtrado:", _public_seed(seed, target))
+            print("Banco-semente filtrado:", _public_seed(seed, target))
         if laws:
             _index_laws(laws, target)
+        sys.path.insert(0, str(REPO / "runtime" / "src"))
+        from pmal_study.bootstrap import bootstrap_bundled_runtime
+        from pmal_study.db import open_database
+        with closing(open_database(target)) as connection:
+            bootstrap_bundled_runtime(runtime, connection)
+        report = _seed_report(target)
+        if not report["trechos_normativos"]:
+            raise ValueError("Pacote incompleto: nenhuma norma oficial disponível.")
         if target.exists():
-            print("Cobertura normativa:", json.dumps(_seed_report(target), ensure_ascii=False))
+            print("Cobertura normativa:", json.dumps(report, ensure_ascii=False))
             parts = _split_seed(target, part_mb)
             print(f"Acervo compactado em {len(parts)} partes de até {part_mb} MB.")
-        else:
-            print("AVISO: sem banco-semente nem pasta de leis. O plugin terá só as questões revisadas; "
-                  "não haverá leis nem geração de questões inéditas.")
 
         output.mkdir(parents=True, exist_ok=True)
         archive = output / f"{SKILL}-{version}.zip"
@@ -280,8 +262,7 @@ def main() -> int:
     parser.add_argument("--seed", type=Path, default=os.environ.get("PMAL_SEED_DB") or None,
                         help="banco-semente pessoal (padrão: PMAL_SEED_DB ou runtime/corpus/pmal-study-seed.db)")
     parser.add_argument("--leis", type=Path, help="pasta com os PDFs oficiais das normas")
-    parser.add_argument("--manter-didatico", action="store_true",
-                        help="embute o banco completo, sem remover material de terceiros")
+    parser.add_argument("--manter-didatico", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--parte-mb", type=float, default=4, help="tamanho máximo de cada parte do acervo (MB)")
     parser.add_argument("--output", type=Path, default=HERE / "dist")
     args = parser.parse_args()
