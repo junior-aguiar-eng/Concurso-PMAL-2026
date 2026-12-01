@@ -1,11 +1,12 @@
 import { once } from "node:events";
-import { existsSync } from "node:fs";
+import { request } from "node:http";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import os from "node:os";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { parseProjectRoot, parseTransport, startHttpServer } from "../src/index.js";
@@ -37,11 +38,13 @@ describe("servidor MCP local", () => {
     const declaration = manifest.mcpServers["treinador-pmal-oficial"];
     const client = new Client({ name: "pmal-package-test", version: "0.1.0" });
     resources.push(client);
+    const state = mkdtempSync(path.join(os.tmpdir(), "pmal-stdio-"));
+    resources.push({ close: () => rmSync(state, { recursive: true, force: true }) });
     const transport = new StdioClientTransport({
       command: declaration.command,
-      args: declaration.args,
-      cwd: path.resolve(pluginRoot, declaration.cwd),
-      env: { ...process.env, ...declaration.env },
+      args: declaration.args.map((value: string) => value.replaceAll("${PLUGIN_ROOT}", pluginRoot)),
+      cwd: declaration.cwd.replaceAll("${PLUGIN_ROOT}", pluginRoot),
+      env: { ...process.env, ...declaration.env, PMAL_DATA_DIR: state },
       stderr: "pipe",
     });
 
@@ -55,8 +58,10 @@ describe("servidor MCP local", () => {
     const packagedRoot = path.resolve(import.meta.dirname, "../../runtime");
     const projectRoot = existsSync(path.join(packagedRoot, "pyproject.toml"))
       ? packagedRoot : path.resolve(import.meta.dirname, "../../../..");
-    const httpServer = startHttpServer(projectRoot, 0);
-    resources.push(httpServer);
+    const state = mkdtempSync(path.join(os.tmpdir(), "pmal-http-"));
+    resources.push({ close: () => rmSync(state, { recursive: true, force: true }) });
+    const httpServer = startHttpServer(projectRoot, 0, { databasePath: path.join(state, "study.db") });
+    resources.push({ close: () => httpServer.shutdown() });
     await once(httpServer, "listening");
     const address = httpServer.address();
     if (!address || typeof address === "string") throw new Error("porta indisponível");
@@ -98,4 +103,27 @@ describe("servidor MCP local", () => {
     expect(dashboard.isError).not.toBe(true);
     expect(dashboard.structuredContent).toMatchObject({ study_bank: expect.any(Number) });
   }, 20_000);
+
+  it("restringe HTTP a loopback e rejeita Host e Origin externos", async () => {
+    const server = startHttpServer(path.resolve("../runtime"), 0);
+    resources.push({ close: () => server.shutdown() });
+    await once(server, "listening");
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("porta indisponível");
+    expect(address.address).toBe("127.0.0.1");
+    const url = `http://127.0.0.1:${address.port}`;
+    const invalidHostStatus = await new Promise<number | undefined>((resolve, reject) => {
+      const probe = request(url, { headers: { host: "attacker.example" } }, (response) => {
+        response.resume();
+        resolve(response.statusCode);
+      });
+      probe.on("error", reject);
+      probe.end();
+    });
+    expect(invalidHostStatus).toBe(403);
+    expect((await fetch(url + "/mcp", { method: "OPTIONS", headers: { origin: "https://attacker.example" } })).status).toBe(403);
+    const preflight = await fetch(url + "/mcp", { method: "OPTIONS", headers: { origin: url } });
+    expect(preflight.status).toBe(204);
+    expect(preflight.headers.get("access-control-allow-origin")).toBe(url);
+  });
 });

@@ -1,44 +1,61 @@
-# Treinador PMAL Oficial (Concurso PMAL 2026)
+# Treinador PMAL Oficial
 
-Tutor adaptativo orientado por evidências para o concurso de Oficial da Polícia Militar de Alagoas (PMAL 2026): questões Cebraspe oficiais e inéditas geradas a partir do acervo, ambiente de estudo interativo e revisão espaçada. Funciona no Codex e no Claude Desktop.
+Treino Cebraspe, questões inéditas fundamentadas no acervo, correção e revisão
+espaçada para Oficial da PMAL. Restrito a Direito Penal Militar, Direito
+Processual Penal Militar, Legislação PMAL e Conhecimentos de Alagoas.
 
----
+Motor Python/SQLite sem dependências de produção. Codex e Claude Desktop usam
+MCP e painel interativo; o [plugin ChatGPT](clients/chatgpt/README.md) executa o
+motor diretamente e funciona com as fontes embutidas, sem consultas externas.
 
-## 🎯 Disciplinas Foco
+## Versões e requisitos
 
-- **Direito Penal Militar**
-- **Direito Processual Penal Militar**
-- **Legislação PMAL**
-- **Conhecimentos de Alagoas**
+- Motor, MCP, Codex e Claude Desktop: **0.4.0**. Plugin ChatGPT: **1.2.0**.
+- Node.js **22+**; Python **3.12+** ou uv.
+- MCP SDK **2.4**, adaptador Node **2.1.2**, MCP Apps **2.0.4**, Zod **4.6.7**.
+- O acervo oficial curado contém 4.133 trechos normativos e fontes sobre Alagoas,
+  coletadas em **30/09/2026**. A atualização do software não certifica alterações
+  legislativas posteriores. Notas de conflito e recortes excluídos permanecem
+  em `runtime/corpus/offline/`.
 
----
+## Desenvolvimento e validação
 
-## 🏗️ Estrutura do Projeto
+```sh
+npm ci --prefix mcp
+uv sync --project runtime --locked
+uv run --project runtime --locked pytest runtime/tests
+npm run typecheck --prefix mcp
+npm run build --prefix mcp
+npm test --prefix mcp
+npm audit --prefix mcp
+```
 
-- **`.codex-plugin/`**: Metadados do plugin para integração com o agente.
-- **`mcp/`**: Servidor MCP (`@pmal-oficial/mcp-server`) com ferramentas para gestão de sessões, tentativas e fontes oficiais.
-- **`runtime/`**:
-  - `src/pmal_study/`: Motor em Python (SQLite, agendador de revisões espaçadas, sessões adaptativas, importador de questões Cebraspe, relatórios).
-  - `corpus/questions/reviewed/`: Questões estruturadas em JSONL (bancas Cebraspe / Soldado / Oficial PMAL).
-  - `corpus/pmal-study-seed.db`: acervo indexado local (**não versionado**).
-  - `config/`: Edital verticalizado e mapeamento programático (`syllabus_official.json`).
-- **`skills/`**: Habilidades do agente (`treinador-pmal-oficial`), fluxos de treino e regras de condução pedagógica.
-- **`ui/`**: Ambiente de estudo interativo (`study.js`) e painel de desempenho (`dashboard.js`).
+Os lockfiles fixam a resolução de dependências. O grupo opcional `pdf` fornece
+pypdf para quem quiser indexar PDFs adicionais; não é necessário para estudar.
 
----
+## Pacotes
 
-## 🚀 Como Executar
+```sh
+python scripts/build_desktop_extension.py
+python clients/chatgpt/build_plugin.py
+python scripts/verify_packages.py --chatgpt clients/chatgpt/dist/treinador-pmal-chatgpt-1.2.0.zip --desktop dist/treinador-pmal-oficial-0.4.0.mcpb
+```
 
-### Pré-requisitos
-- Node.js >= 22
-- Python >= 3.12 (ou uv)
+O primeiro comando requer as dependências de desenvolvimento do MCP instaladas.
+A extensão sai em `dist/`; o ZIP ChatGPT em `clients/chatgpt/dist/`. Ambos são
+montados em staging temporário, com acervo oficial e sem histórico pessoal.
+Para fontes públicas adicionais, os builders aceitam `--seed BANCO`; filtram
+uma cópia consistente, preservando o banco original.
 
-### Claude Desktop
-Instale a extensão `.mcpb` gerada por `./scripts/build-desktop-extension.sh` ou configure manualmente. Veja [docs/CLAUDE_DESKTOP.md](docs/CLAUDE_DESKTOP.md).
+Instalação e configuração: [Claude Desktop](docs/CLAUDE_DESKTOP.md). O plugin
+Codex usa `.codex-plugin/plugin.json` e o launcher portátil `.mcp.json`.
+HTTP é opcional, escuta apenas em `127.0.0.1` e rejeita Host/Origin externos.
 
-### Configuração do MCP
-O servidor MCP expõe as ferramentas `pmal_*`:
-- `pmal_open_study_panel` (ambiente interativo) e ferramentas de trabalho do painel (`pmal_claim_host_job`, `pmal_complete_*`)
-- Fluxo textual: `pmal_start_session`, `pmal_next_question`, `pmal_commit_generated_question`, `pmal_submit_answer`
-- Acervo: `pmal_search_evidence`, `pmal_register_live_evidence`, `pmal_refresh_corpus`
-- Relatórios e painel de estudos.
+## Limites conhecidos
+
+`ui/` contém apenas os bundles históricos. Faltam o código-fonte e o build da
+interface, portanto suas bibliotecas internas não foram recompiladas nesta
+atualização. Os testes verificam os recursos MCP e o lançamento do painel;
+renderização e interação visual precisam de validação no cliente.
+
+Análise e evidências desta manutenção: [atualização de 30/11/2026](docs/ATUALIZACAO-2026-11-30.md).

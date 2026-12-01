@@ -18,3 +18,7 @@ tmp/
 mcp/package-lock.json
 docs/
 clients/
+pmal/
+dist/
+scripts/
+**/pmal-progresso*.db

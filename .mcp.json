@@ -1,14 +1,15 @@
 {
   "mcpServers": {
     "treinador-pmal-oficial": {
-      "cwd": ".",
+      "cwd": "${PLUGIN_ROOT}",
+      "type": "stdio",
       "command": "node",
       "args": [
-        "./mcp/dist/index.js",
+        "${PLUGIN_ROOT}/mcp/dist/index.js",
         "--transport",
         "stdio",
         "--project-root",
-        "./runtime"
+        "${PLUGIN_ROOT}/runtime"
       ]
     }
   }

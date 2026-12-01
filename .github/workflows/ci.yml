@@ -9,38 +9,46 @@ on:
 jobs:
   test-python:
     name: Testes Python (Runtime)
-    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ['3.12', '3.14']
+    runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout do código
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Instalar uv
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@v10.4.0
         with:
           enable-cache: true
 
       - name: Configurar Python
-        run: uv python install 3.12
+        run: uv python install ${{ matrix.python }}
 
       - name: Executar testes com pytest
-        run: uv run --project runtime pytest runtime/tests
+        run: uv run --project runtime --python ${{ matrix.python }} --locked pytest runtime/tests
 
   test-node:
     name: Testes Node (MCP Server)
-    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        node: [22, 24, 26]
+    runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout do código
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Configurar Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version: ${{ matrix.node }}
           cache: npm
           cache-dependency-path: mcp/package-lock.json
 
       - name: Instalar uv (necessário para testes do MCP com core Python)
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@v10.4.0
 
       - name: Instalar dependências MCP
         working-directory: mcp
@@ -53,3 +61,16 @@ jobs:
       - name: Executar testes com vitest
         working-directory: mcp
         run: npm test
+
+      - name: Compilar servidor e auditar dependências
+        working-directory: mcp
+        run: |
+          npm run build
+          npm audit --audit-level=low
+
+      - name: Gerar pacotes e verificar instalação isolada
+        if: matrix.node == 26 && matrix.os == 'ubuntu-latest'
+        run: |
+          uv run --project runtime --locked python clients/chatgpt/build_plugin.py
+          uv run --project runtime --locked python scripts/build_desktop_extension.py
+          uv run --project runtime --locked python scripts/verify_packages.py --chatgpt clients/chatgpt/dist/treinador-pmal-chatgpt-1.2.0.zip --desktop dist/treinador-pmal-oficial-0.4.0.mcpb

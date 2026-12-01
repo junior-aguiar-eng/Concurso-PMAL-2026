@@ -1,6 +1,6 @@
 interface:
   display_name: 'Treinador PMAL Oficial'
-  short_description: Estudo adaptativo para Oficial da PMAL
+  short_description: Treino adaptativo para PMAL
   default_prompt: Use @treinador-pmal-chatgpt para iniciar uma sessão de estudo da PMAL.
 policy:
   allow_implicit_invocation: true
