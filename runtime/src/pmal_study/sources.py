@@ -17,7 +17,9 @@ from typing import Any
 
 from pmal_study.topic_mapping import (
     compiled_code_discipline,
+    constitution_topic,
     first_article,
+    is_constitution_document,
     law_topic,
     normalize,
     topic_for_article,
@@ -504,6 +506,16 @@ def _structural_topics(
                     current[str(document_id)] = topic
             if str(document_id) in current:
                 assigned[str(chunk_id)] = (compiled, current[str(document_id)])
+            continue
+        if is_constitution_document(str(relative_path)) and _infer_authority(str(relative_path)) == "local_official_copy":
+            article = first_article(str(text))
+            if article is not None:
+                mapped = constitution_topic(article)
+                current[str(document_id)] = f"{mapped[0]}|{mapped[1]}" if mapped else None
+            stored = current.get(str(document_id))
+            if stored:
+                cf_disc, cf_topic = stored.split("|", 1)
+                assigned[str(chunk_id)] = (cf_disc, cf_topic)
             continue
         topic = law_topic(str(relative_path))
         if topic and _infer_authority(str(relative_path)) == "local_official_copy":
