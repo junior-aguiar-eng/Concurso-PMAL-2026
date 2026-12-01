@@ -11,7 +11,7 @@ function configured(value) {
     return trimmed && !trimmed.startsWith("${") ? trimmed : undefined;
 }
 /**
- * PMAL_PYTHON (interpretador >= 3.11) dispensa o uv: o núcleo não tem dependências externas.
+ * PMAL_PYTHON (interpretador >= 3.12) dispensa o uv: o núcleo não tem dependências externas.
  * Sem ele, usa o uv; PMAL_UV aceita caminho absoluto, pois o Claude Desktop não herda o PATH do terminal.
  */
 export function resolveRunner(env = process.env) {
@@ -34,11 +34,9 @@ export function workerCommand(runner, projectRoot, databasePath) {
 }
 export function initializeBundledDatabase(projectRoot, dataDirectory = configured(process.env.PMAL_DATA_DIR) ?? path.join(os.homedir(), ".codex", "state", "treinador-pmal-oficial")) {
     const seed = path.join(projectRoot, "corpus", "pmal-study-seed.db");
-    if (!existsSync(seed))
-        return undefined;
     mkdirSync(dataDirectory, { recursive: true });
     const database = path.join(dataDirectory, "pmal-study.db");
-    if (!existsSync(database))
+    if (existsSync(seed) && !existsSync(database))
         copyFileSync(seed, database);
     return database;
 }
@@ -99,7 +97,7 @@ export class CoreClient {
             if (this.child !== child)
                 return;
             this.fail(error.code === "ENOENT"
-                ? new Error(`Executável "${executable}" não encontrado. Configure PMAL_PYTHON (Python >= 3.11) ou PMAL_UV com caminho absoluto.`)
+                ? new Error(`Executável "${executable}" não encontrado. Configure PMAL_PYTHON (Python >= 3.12) ou PMAL_UV com caminho absoluto.`)
                 : error);
         });
         child.on("close", () => {

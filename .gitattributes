@@ -1,0 +1,13 @@
+# O importador verifica os hashes dos textos oficiais byte a byte.
+runtime/corpus/offline/** text eol=lf
+*.py text eol=lf
+*.ts text eol=lf
+*.js text eol=lf
+*.sh text eol=lf
+*.json text eol=lf
+*.jsonl text eol=lf
+*.md text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.toml text eol=lf
+*.lock text eol=lf

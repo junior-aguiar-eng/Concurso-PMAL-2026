@@ -18,7 +18,7 @@ function configured(value: string | undefined): string | undefined {
 }
 
 /**
- * PMAL_PYTHON (interpretador >= 3.11) dispensa o uv: o núcleo não tem dependências externas.
+ * PMAL_PYTHON (interpretador >= 3.12) dispensa o uv: o núcleo não tem dependências externas.
  * Sem ele, usa o uv; PMAL_UV aceita caminho absoluto, pois o Claude Desktop não herda o PATH do terminal.
  */
 export function resolveRunner(env: NodeJS.ProcessEnv = process.env): Runner {
@@ -40,12 +40,11 @@ export function workerCommand(runner: Runner, projectRoot: string, databasePath?
     : { args: ["run", "--quiet", "--project", projectRoot, "python", ...workerArgs], env: {} };
 }
 
-export function initializeBundledDatabase(projectRoot: string, dataDirectory = configured(process.env.PMAL_DATA_DIR) ?? path.join(os.homedir(), ".codex", "state", "treinador-pmal-oficial")): string | undefined {
+export function initializeBundledDatabase(projectRoot: string, dataDirectory = configured(process.env.PMAL_DATA_DIR) ?? path.join(os.homedir(), ".codex", "state", "treinador-pmal-oficial")): string {
   const seed = path.join(projectRoot, "corpus", "pmal-study-seed.db");
-  if (!existsSync(seed)) return undefined;
   mkdirSync(dataDirectory, { recursive: true });
   const database = path.join(dataDirectory, "pmal-study.db");
-  if (!existsSync(database)) copyFileSync(seed, database);
+  if (existsSync(seed) && !existsSync(database)) copyFileSync(seed, database);
   return database;
 }
 
@@ -96,7 +95,7 @@ export class CoreClient implements CoreCaller {
     child.on("error", (error: NodeJS.ErrnoException) => {
       if (this.child !== child) return;
       this.fail(error.code === "ENOENT"
-        ? new Error(`Executável "${executable}" não encontrado. Configure PMAL_PYTHON (Python >= 3.11) ou PMAL_UV com caminho absoluto.`)
+        ? new Error(`Executável "${executable}" não encontrado. Configure PMAL_PYTHON (Python >= 3.12) ou PMAL_UV com caminho absoluto.`)
         : error);
     });
     child.on("close", () => {

@@ -1,8 +1,8 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "treinador-pmal-chatgpt",
-  "version": "1.0.0",
-  "description": "Tutor adaptativo para Oficial da PMAL 2026: questões Cebraspe oficiais e inéditas a partir das normas do acervo, correção fundamentada, revisão espaçada e consulta à legislação.",
+  "version": "1.2.0",
+  "description": "Treinador PMAL com acervo oficial embutido: questões Cebraspe oficiais e inéditas, correção fundamentada, revisão espaçada e consulta às leis, sem MCP ou consultas externas durante o estudo.",
   "author": {
     "name": "Boni Jr"
   },
@@ -10,17 +10,18 @@
     "com.openai": {
       "interface": {
         "displayName": "Treinador PMAL Oficial",
-        "shortDescription": "Questões Cebraspe e estudo adaptativo para Oficial da PMAL.",
-        "longDescription": "Motor local embutido que conduz sessões, gera e congela questões Cebraspe inéditas com base nas normas do acervo, corrige com fundamento e evidência, agenda revisões por conceito e permite consulta literal à legislação nas quatro disciplinas do concurso de Oficial da PMAL. O progresso é salvo em arquivo para retomar em outra conversa.",
+        "shortDescription": "PMAL: leis e treino adaptativo",
+        "longDescription": "Plugin de estudo para Oficial da PMAL com motor Python e SQLite e acervo oficial embutidos. Gera e congela questões Cebraspe inéditas com base nas evidências do pacote, corrige respostas, agenda revisões e consulta dispositivos legais. Abrange Direito Penal Militar, Direito Processual Penal Militar, Legislação PMAL e Conhecimentos de Alagoas. Não usa MCP, APIs, bibliotecas externas nem navegação durante o estudo. Requer a execução de Python fornecida pelo ChatGPT. A legislação corresponde à fotografia das fontes indicada no acervo; o plugin não verifica alterações posteriores. O progresso pode ser baixado e anexado em outra conversa.",
         "developerName": "Boni Jr",
         "category": "Education & Research",
         "capabilities": [
           "Sessões adaptativas",
           "Questões Cebraspe inéditas",
           "Revisão espaçada",
-          "Consulta à legislação",
+          "Legislação embutida",
           "Painel de desempenho"
-        ]
+        ],
+        "defaultPrompt": ["Inicie meu treino da PMAL.", "Crie uma questão inédita de Direito Penal Militar.", "Consulte uma lei do acervo da PMAL."]
       }
     }
   }

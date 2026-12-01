@@ -2,7 +2,7 @@
   "manifest_version": "0.2",
   "name": "treinador-pmal-oficial",
   "display_name": "Treinador PMAL Oficial",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "description": "Tutor adaptativo com questões Cebraspe inéditas geradas a partir do seu acervo e revisão espaçada para Oficial da PMAL.",
   "long_description": "Ambiente de estudo interativo com questões C/E oficiais e inéditas (geradas e congeladas a partir de evidências do acervo local), correção comentada, dissecação de dúvidas, revisão espaçada por conceito e painel de desempenho, restrito a Direito Penal Militar, Direito Processual Penal Militar, Legislação PMAL e Conhecimentos de Alagoas.",
   "author": {

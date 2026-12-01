@@ -8,15 +8,20 @@
 
 ## Instalação (extensão `.mcpb`)
 
-1. Gere o pacote com o banco-semente do acervo:
-   `PMAL_SEED_DB=/caminho/pmal-study-seed.db ./scripts/build-desktop-extension.sh`
-2. Claude Desktop → **Configurações → Extensões** → arraste `treinador-pmal-oficial.mcpb`.
+1. Instale as dependências com `npm ci --prefix mcp` e gere o pacote com
+   `python scripts/build_desktop_extension.py`. O acervo oficial curado acompanha
+   o repositório; um banco público adicional pode ser passado por `--seed`.
+2. Claude Desktop → **Configurações → Extensões** → arraste
+   `dist/treinador-pmal-oficial-0.4.0.mcpb`.
 3. Preencha:
    - **Python 3.12+**: caminho do executável (`where python` no Windows). Se vazio, usa o uv.
    - **Pasta de dados**: padrão `~/.pmal-study`. Recebe uma cópia do banco-semente na primeira execução e guarda seu histórico; sobrevive a atualizações da extensão.
    - **Pasta dos PDFs** (opcional): usada por “Atualizar acervo” para indexar PDFs novos ou alterados.
 
-> O banco-semente contém o texto indexado de materiais de terceiros e **não é versionado** no repositório público.
+> O builder usa uma lista explícita de arquivos em staging temporário. Não
+> inclui a pasta pessoal `pmal/`, testes, dependências de desenvolvimento nem
+> histórico do banco fornecido por `--seed`. O acervo incluído mantém a data de
+> 30/09/2026 e não representa atualização jurídica posterior.
 
 ## Uso
 
@@ -41,11 +46,11 @@ Atualizar o acervo com uma pasta que não contém os PDFs antigos não apaga o q
 
 ## Versão compartilhável
 
-O banco-semente pessoal contém texto de materiais de terceiros e **não deve ser distribuído**. Para compartilhar, gere um banco só com fontes públicas (normas oficiais, edital e provas) e empacote com ele:
+O build padrão já gera uma versão compartilhável com o acervo oficial e sem
+histórico. Para aproveitar fontes públicas de um banco pessoal, use:
 
 ```bash
-python3 scripts/build_public_seed.py pmal-study-seed.db pmal-study-seed-publico.db
-PMAL_SEED_DB=pmal-study-seed-publico.db ./scripts/build-desktop-extension.sh
+python scripts/build_desktop_extension.py --seed pmal-study.db
 ```
 
 Materiais didáticos ficam apenas como referência de página (sem texto). Quem tiver o PDF original o reindexa em “Atualizar acervo”.
@@ -69,7 +74,8 @@ Materiais didáticos ficam apenas como referência de página (sem texto). Quem 
 }
 ```
 
-Coloque o banco-semente em `runtime/corpus/pmal-study-seed.db` antes do primeiro uso.
+Sem banco-semente, o motor inicializa as questões revisadas e o acervo oficial
+curado. `PMAL_DATA_DIR` é respeitado também nessa instalação.
 
 ## Variáveis de ambiente
 

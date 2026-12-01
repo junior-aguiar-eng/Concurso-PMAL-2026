@@ -1,6 +1,6 @@
 {
   "name": "treinador-pmal-oficial",
-  "version": "0.3.1+codex.20260907062916",
+  "version": "0.4.0",
   "description": "Tutor adaptativo orientado por evid\u00eancias para Oficial da PMAL.",
   "author": {
     "name": "Boni Jr"
@@ -9,7 +9,7 @@
   "mcpServers": "./.mcp.json",
   "interface": {
     "displayName": "Treinador PMAL Oficial",
-    "shortDescription": "Quest\u00f5es in\u00e9ditas audit\u00e1veis e estudo adaptativo da PMAL.",
+    "shortDescription": "Treino adaptativo para PMAL",
     "longDescription": "Tutor local orientado por evid\u00eancias que recupera o acervo, permite confirma\u00e7\u00e3o seletiva em fontes oficiais, gera e congela quest\u00f5es Cebraspe in\u00e9ditas e acompanha revis\u00e3o por conceito nas quatro disciplinas do concurso de Oficial da PMAL.",
     "developerName": "Boni Jr",
     "category": "Education",

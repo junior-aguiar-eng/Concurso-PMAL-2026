@@ -2,8 +2,7 @@ import { EventEmitter } from "node:events";
 import path from "node:path";
 import { PassThrough, Writable } from "node:stream";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { describe, expect, it } from "vitest";
 
 import { CoreClient, DEFAULT_TIMEOUT_MS, resolveRunner, resolveTimeoutMs, workerCommand } from "../src/core-client.js";

@@ -37,3 +37,7 @@ Thumbs.db
 *.mcpb
 tmp/
 runtime/tmp/
+runtime/tmp-pytest/
+pmal/
+dist/
+clients/chatgpt/dist/
