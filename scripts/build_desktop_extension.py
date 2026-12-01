@@ -50,7 +50,7 @@ def build(output: Path, seed: Path | None = None) -> Path:
                 raise ValueError("Pacote incompleto: acervo oficial ausente.")
             if connection.execute("SELECT count(*) FROM attempt_events").fetchone()[0]:
                 raise ValueError("Pacote contém histórico pessoal.")
-        subprocess.run([npm, "ci", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund"], cwd=stage / "mcp", check=True)
+        subprocess.run([npm, "ci", "--omit=dev", "--no-bin-links", "--ignore-scripts", "--no-audit", "--no-fund"], cwd=stage / "mcp", check=True)
         with ZipFile(archive, "w", ZIP_DEFLATED) as bundle:
             for path in sorted(stage.rglob("*")):
                 if path.is_symlink():
