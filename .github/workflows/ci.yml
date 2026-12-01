@@ -19,7 +19,7 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Instalar uv
-        uses: astral-sh/setup-uv@v10
+        uses: astral-sh/setup-uv@v10.4.0
         with:
           enable-cache: true
 
@@ -48,7 +48,7 @@ jobs:
           cache-dependency-path: mcp/package-lock.json
 
       - name: Instalar uv (necessário para testes do MCP com core Python)
-        uses: astral-sh/setup-uv@v10
+        uses: astral-sh/setup-uv@v10.4.0
 
       - name: Instalar dependências MCP
         working-directory: mcp
