@@ -18,3 +18,16 @@ tmp/
 mcp/package-lock.json
 docs/
 clients/
+pmal/
+scripts/
+skills/
+README.md
+.gitattributes
+ui/src/
+ui/tests/
+ui/node_modules/
+ui/package.json
+ui/package-lock.json
+ui/tsconfig.json
+ui/build.mjs
+ui/vitest.config.ts
