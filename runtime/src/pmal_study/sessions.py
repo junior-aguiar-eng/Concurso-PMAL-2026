@@ -628,12 +628,15 @@ class StudyService:
         ).fetchone()
         if pending_job:
             return PreparedItem("generation", None, GenerationService(self.connection, clock=self._clock)._brief(pending_job[0]))
-        excluded = {current_question_id}
-        excluded.update(row[0] for row in self.connection.execute(
-            "SELECT question_id FROM attempt_events WHERE session_id = ?", (session_id,)
-        ))
+        attempted_ids = {
+            row[0] for row in self.connection.execute(
+                "SELECT question_id FROM attempt_events WHERE session_id = ?", (session_id,)
+            )
+        }
+        excluded = attempted_ids | {current_question_id}
         available = [identifier for identifier in self._eligible_ids(mode, disciplines) if identifier not in excluded]
-        if available:
+        attempt_count = len(attempted_ids)
+        if mode != "review" and attempt_count % 3 == 2 and available:
             question = self._public_question(available[0])
             self.connection.execute(
                 "INSERT OR IGNORE INTO session_questions(session_id, question_id, assigned_at) VALUES (?, ?, ?)",
@@ -646,9 +649,16 @@ class StudyService:
             ))
         except Exception as error:
             from pmal_study.generation import GenerationError
-            if isinstance(error, GenerationError):
-                raise DomainError("session_complete", "Não há outra questão disponível nesta sessão.") from error
-            raise
+            if not isinstance(error, GenerationError):
+                raise
+            if available:
+                question = self._public_question(available[0])
+                self.connection.execute(
+                    "INSERT OR IGNORE INTO session_questions(session_id, question_id, assigned_at) VALUES (?, ?, ?)",
+                    (session_id, question.id, self._now().isoformat()),
+                )
+                return PreparedItem("question", question, None)
+            raise DomainError("session_complete", "Não há outra questão disponível nesta sessão.") from error
 
     def submit_and_prepare(
         self, session_id: str, question_id: str, answer: str, confidence: int,
@@ -674,7 +684,7 @@ class StudyService:
                 next_item = self.prefetch_next_item(session_id, question_id)
                 next_payload = self.public_prepared_item(next_item)
             except DomainError as error:
-                if error.code != "session_complete":
+                if error.code not in {"session_complete", "session_closed", "session_expired"}:
                     raise
                 next_payload = {"kind": "terminal", "question": None, "generation_request": None}
             due = self.connection.execute(
@@ -741,11 +751,17 @@ class StudyService:
         def end() -> dict[str, object]:
             _, _, _, _, status = self._session(session_id)
             if status == "open":
+                ended_at = self._now().isoformat()
                 self.connection.execute(
                     "UPDATE study_sessions SET status = 'completed', ended_at = ? WHERE id = ?",
-                    (self._now().isoformat(), session_id),
+                    (ended_at, session_id),
                 )
-            return {**self.session_summary(session_id), "status": "completed", "ended_at": self._now().isoformat()}
+            else:
+                row = self.connection.execute(
+                    "SELECT ended_at FROM study_sessions WHERE id = ?", (session_id,)
+                ).fetchone()
+                ended_at = str(row[0]) if row and row[0] else self._now().isoformat()
+            return {**self.session_summary(session_id), "status": "completed", "ended_at": ended_at}
 
         return self._idempotent(operation_id, "end_session", request, end)
 
@@ -889,13 +905,17 @@ class StudyService:
         ).fetchone()
         evidence_rows = self.connection.execute(
             """
-            SELECT evidence_kind, coalesce(source_chunk_id, live_snapshot_id), locator,
-                   excerpt, evidence_hash, authority
-            FROM question_evidence WHERE question_id = ? ORDER BY claim_key
+            SELECT e.evidence_kind, coalesce(e.source_chunk_id, e.live_snapshot_id), e.locator,
+                   e.excerpt, e.evidence_hash, e.authority,
+                   doc.relative_path, chunk.page_start
+            FROM question_evidence AS e
+            LEFT JOIN source_chunks AS chunk ON chunk.id = e.source_chunk_id
+            LEFT JOIN source_documents AS doc ON doc.id = chunk.document_id
+            WHERE e.question_id = ? ORDER BY e.claim_key
             """,
             (question_id,),
         ).fetchall()
-        # Evidência ao vivo aponta para o snapshot web; o documento local da questão não é URL.
+        # Evidência ao vivo aponta para o snapshot web; o documento local vem do chunk específico.
         live = {
             row[0]: (row[1], row[2])
             for row in self.connection.execute(
@@ -910,22 +930,27 @@ class StudyService:
                 id=row[1], kind=row[0],
                 source=(
                     live[row[1]][0] if row[0] == "live" and row[1] in live
+                    else row[6] if row[6]
                     else source[0] if source else "fonte registrada"
                 ),
-                page=(source[1] if source and row[0] == "local" else None),
+                page=(
+                    int(row[7]) if row[0] == "local" and row[7] is not None
+                    else (source[1] if source and row[0] == "local" else None)
+                ),
                 url=(live[row[1]][0] if row[0] == "live" and row[1] in live else None),
                 retrieved_at=(live[row[1]][1] if row[0] == "live" and row[1] in live else None),
                 locator=row[2], excerpt=row[3], sha256=row[4], authority=row[5],
             )
             for row in evidence_rows
         )
+        fallback_live = next(iter(live.values()))[0] if live else None
         return GradingResult(
             correct=correct,
             expected_answer=expected_answer,
             rationale=question[0],
-            source_label=source[0] if source else "fonte não vinculada",
+            source_label=source[0] if source else (fallback_live or "fonte não vinculada"),
             source_page=source[1] if source else 0,
-            next_review_at=_parse_time(review[0]),
+            next_review_at=_parse_time(review[0]) if review else self._now(),
             error_pattern=error_pattern,
             analysis=question[0],
             decisive_expression=question[1] or "núcleo normativo indicado na fundamentação",
@@ -1020,11 +1045,20 @@ class StudyService:
                 error_pattern=previous[3],
             )
 
-        mode, _, disciplines, _ = self._require_open_session(session_id)
+        mode, duration, disciplines, started_at, session_status = self._session(session_id)
+        if session_status != "open":
+            raise DomainError("session_closed", "A sessão não está aberta.")
         scoped_question = self.connection.execute(
             "SELECT 1 FROM session_questions WHERE session_id = ? AND question_id = ?",
             (session_id, question_id),
         ).fetchone() is not None
+        session_expired = duration is not None and self._now() >= started_at + timedelta(minutes=duration)
+        if session_expired and not scoped_question:
+            self.connection.execute(
+                "UPDATE study_sessions SET status = 'completed', ended_at = ? WHERE id = ?",
+                (self._now().isoformat(), session_id),
+            )
+            raise DomainError("session_expired", "O tempo da sessão foi encerrado.")
         if question_id not in self._eligible_ids(mode, disciplines) and not scoped_question:
             raise DomainError("question_not_eligible", "Questão não elegível para a sessão.")
         if self.connection.execute(
@@ -1060,10 +1094,12 @@ class StudyService:
         previous_mastery = self.connection.execute(
             "SELECT mastery FROM review_state WHERE question_id = ?", (question_id,)
         ).fetchone()
+        confidence_weights = {0: 0.25, 1: 0.5, 2: 0.85, 3: 1.0}
+        score_value = confidence_weights[confidence] if correct else 0.0
         mastery = (
-            float(correct)
+            score_value
             if previous_mastery is None
-            else round(previous_mastery[0] * 0.7 + float(correct) * 0.3, 6)
+            else round(previous_mastery[0] * 0.7 + score_value * 0.3, 6)
         )
         now = self._now()
         with transaction(self.connection):
@@ -1119,8 +1155,8 @@ class StudyService:
                     (learning_target_id,),
                 ).fetchone()
                 concept_mastery = (
-                    float(correct) if previous_concept is None
-                    else round(previous_concept[0] * 0.7 + float(correct) * 0.3, 6)
+                    score_value if previous_concept is None
+                    else round(previous_concept[0] * 0.7 + score_value * 0.3, 6)
                 )
                 self.connection.execute(
                     """
@@ -1144,13 +1180,36 @@ class StudyService:
                         concept_mastery, now.isoformat(), now.isoformat(), question_id,
                     ),
                 )
-            self.connection.execute(
-                """
-                UPDATE syllabus_topics SET covered = 1
-                WHERE id = (SELECT topic_id FROM questions WHERE id = ?)
-                """,
-                (question_id,),
-            )
+            topic_row = self.connection.execute(
+                "SELECT topic_id FROM questions WHERE id = ?", (question_id,)
+            ).fetchone()
+            if topic_row and topic_row[0]:
+                current_topic = str(topic_row[0])
+                self.connection.execute(
+                    "UPDATE syllabus_topics SET covered = 1 WHERE id = ?", (current_topic,)
+                )
+                while True:
+                    parent_row = self.connection.execute(
+                        "SELECT parent_id FROM syllabus_topics WHERE id = ?", (current_topic,)
+                    ).fetchone()
+                    if not parent_row or not parent_row[0]:
+                        break
+                    parent_id = str(parent_row[0])
+                    uncovered_children = self.connection.execute(
+                        "SELECT count(*) FROM syllabus_topics WHERE parent_id = ? AND covered = 0",
+                        (parent_id,),
+                    ).fetchone()[0]
+                    if uncovered_children > 0:
+                        break
+                    self.connection.execute(
+                        "UPDATE syllabus_topics SET covered = 1 WHERE id = ?", (parent_id,)
+                    )
+                    current_topic = parent_id
+            if session_expired:
+                self.connection.execute(
+                    "UPDATE study_sessions SET status = 'completed', ended_at = ? WHERE id = ?",
+                    (now.isoformat(), session_id),
+                )
         return self._grading_result(
             question_id,
             correct=correct,
@@ -1251,6 +1310,7 @@ class StudyService:
                        target.concept_key, review.mastery, review.next_review_at
                 FROM concept_review_state AS review
                 JOIN learning_targets AS target ON target.id = review.learning_target_id
+                WHERE target.topic_id IS NOT NULL
                 ORDER BY review.next_review_at, target.discipline, target.topic_id
                 """
             ).fetchall()
@@ -1333,7 +1393,7 @@ class StudyService:
                        question.topic_id, exemplar.approved_at
                 FROM approved_exemplars AS exemplar
                 JOIN questions AS question ON question.id = exemplar.question_id
-                WHERE exemplar.state = 'approved'
+                WHERE exemplar.state = 'approved' AND question.topic_id IS NOT NULL
                 ORDER BY exemplar.approved_at DESC
                 """
             ).fetchall()
@@ -1348,6 +1408,7 @@ class StudyService:
                 SELECT question.id, question.discipline, question.topic_id, question.statement
                 FROM questions AS question
                 WHERE question.origin = 'original'
+                  AND question.topic_id IS NOT NULL
                   AND EXISTS (SELECT 1 FROM attempt_events WHERE question_id = question.id)
                   AND NOT EXISTS (
                       SELECT 1 FROM approved_exemplars
@@ -1431,6 +1492,7 @@ class StudyService:
                        review.next_review_at, review.interval_days, review.mastery
                 FROM concept_review_state AS review
                 JOIN learning_targets AS target ON target.id = review.learning_target_id
+                WHERE review.last_question_id IS NOT NULL AND target.topic_id IS NOT NULL
                 ORDER BY review.next_review_at, target.id
                 """
             ).fetchall()
