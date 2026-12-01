@@ -17,6 +17,7 @@ describe("execução do worker no Claude Desktop", () => {
     expect(resolveRunner({ PMAL_PYTHON: " C:/Python312/python.exe " })).toEqual({ kind: "python", executable: "C:/Python312/python.exe" });
     expect(resolveRunner({ PMAL_UV: "/opt/uv" })).toEqual({ kind: "uv", executable: "/opt/uv" });
     expect(resolveRunner({ PMAL_PYTHON: "${user_config.python_path}", PMAL_UV: "" })).toEqual({ kind: "uv", executable: "uv" });
+    expect(resolveRunner({ PMAL_PYTHON: "C:/dir/${user_config.python_path}" })).toEqual({ kind: "uv", executable: "uv" });
     expect(resolveTimeoutMs({ PMAL_TIMEOUT_MS: "45000" })).toBe(45_000);
     expect(resolveTimeoutMs({ PMAL_TIMEOUT_MS: "x" })).toBe(DEFAULT_TIMEOUT_MS);
   });
@@ -102,5 +103,7 @@ describe("empacotamento e metadados do runtime", () => {
       expect(mcpbIgnore).toContain(entry);
     }
     expect(gitIgnore).toContain("pmal/");
+    const manifest = JSON.parse(readFileSync(path.join(repoRoot, "manifest.json"), "utf8"));
+    expect(manifest.tools.map((t: { name: string }) => t.name)).toContain("pmal_end_session");
   });
 });

@@ -62,6 +62,10 @@
       "description": "Corrige resposta C/E com confiança e agenda revisão."
     },
     {
+      "name": "pmal_end_session",
+      "description": "Encerra explicitamente a sessão aberta e devolve o resumo final."
+    },
+    {
       "name": "pmal_claim_host_job",
       "description": "Obtém o contexto de um trabalho pedido pelo painel."
     },
@@ -99,7 +103,7 @@
     },
     {
       "name": "pmal_check_official_source",
-      "description": "Verifica fonte oficial (Planalto, STF, STJ)."
+      "description": "Verifica fonte institucional permitida (Planalto, tribunais, PMAL, Alagoas, Cebraspe, IBGE)."
     },
     {
       "name": "pmal_render_dashboard",

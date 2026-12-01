@@ -221,7 +221,7 @@ export function createToolCatalog(
         description: "Encerra explicitamente a sessão e devolve seu resumo final.",
         inputSchema: { session_id: schema.string().min(1), operation_id: schema.string().min(1) },
         annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false, idempotentHint: true },
-        _meta: { ui: { visibility: ["app"] }, "openai/visibility": "private" },
+        _meta: { ui: { visibility: ["model", "app"] } },
       },
       "end-session", EndSessionSchema,
       (data) => `Sessão encerrada: ${data.attempts} respostas e ${data.correct} acertos.`,
@@ -455,7 +455,7 @@ export function createToolCatalog(
       "pmal_check_official_source",
       {
         title: "Verificar fonte jurídica oficial",
-        description: "Use this when uma sessão exigir consulta atual ao Planalto, STF ou STJ, com URL e citação explícitas.",
+        description: "Use this when uma sessão exigir consulta atual a fonte institucional permitida (Planalto, tribunais, PMAL, Governo/ALE-AL, Cebraspe, IBGE ou acadêmica), com URL e citação explícitas.",
         inputSchema: { url: schema.url(), citation: schema.string().min(1) },
         annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
       },
@@ -485,7 +485,20 @@ export function createToolCatalog(
       ),
     },
   ];
+  const uiOnlyTools = new Set([
+    "pmal_open_study_panel",
+    "pmal_start_study_session",
+    "pmal_prefetch_next_item",
+    "pmal_submit_and_prepare",
+    "pmal_request_dissection_job",
+    "pmal_get_host_job_status",
+    "pmal_claim_host_job",
+    "pmal_complete_generation_job",
+    "pmal_complete_dissection_job",
+    "pmal_fail_host_job",
+    "pmal_render_dashboard",
+  ]);
   return options.includeRender === false
-    ? catalog.filter((entry) => !["pmal_open_study_panel", "pmal_start_study_session", "pmal_render_dashboard"].includes(entry.name))
+    ? catalog.filter((entry) => !uiOnlyTools.has(entry.name))
     : catalog;
 }

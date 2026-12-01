@@ -77,4 +77,68 @@ describe("CoreClient persistente", () => {
       expect(readFileSync(path.join(data, "pmal-study.db"), "utf8")).toBe("user-state");
     } finally { rmSync(temporary, { recursive: true, force: true }); }
   });
+
+  it("usa PMAL_DATA_DIR mesmo sem banco-semente empacotado", () => {
+    const temporary = mkdtempSync(path.join(os.tmpdir(), "pmal-noseed-"));
+    try {
+      const root = path.join(temporary, "runtime");
+      const data = path.join(temporary, "user-data");
+      mkdirSync(root, { recursive: true });
+      const resolved = initializeBundledDatabase(root, data);
+      expect(resolved).toBe(path.join(data, "pmal-study.db"));
+      expect(existsSync(data)).toBe(true);
+    } finally { rmSync(temporary, { recursive: true, force: true }); }
+  });
+
+  it("preserva caracteres UTF-8 divididos entre chunks do stdout", async () => {
+    const original = "Legislação e exceção — PMAL";
+    const raw = Buffer.from(JSON.stringify({ id: "1", ok: true, data: { msg: original } }) + "\n", "utf8");
+    const splitAt = raw.indexOf(0xc3) + 1;
+    const client = new CoreClient(path.resolve("C:/workspace/pmal"), () => {
+      const proc = new EventEmitter() as ChildProcessWithoutNullStreams;
+      const stdout = new PassThrough();
+      const stderr = new PassThrough();
+      const stdin = new Writable({
+        write(_chunk, _encoding, callback) {
+          stdout.emit("data", raw.subarray(0, splitAt));
+          stdout.emit("data", raw.subarray(splitAt));
+          callback();
+        },
+      });
+      Object.assign(proc, { stdin, stdout, stderr, pid: 2222, kill: () => true });
+      queueMicrotask(() => stdout.emit("data", Buffer.from('{"type":"ready"}\n')));
+      return proc;
+    }, path.resolve("C:/tmp/utf8-test.db"));
+    const result = await client.call("dashboard", {});
+    expect(result.ok && (result.data as { msg: string }).msg).toBe(original);
+  });
+
+  it("aplica timeout quando o worker não emite ready", async () => {
+    const client = new CoreClient(path.resolve("C:/workspace/pmal"), () => {
+      const proc = new EventEmitter() as ChildProcessWithoutNullStreams;
+      Object.assign(proc, {
+        stdin: new Writable({ write(_c, _e, cb) { cb(); } }),
+        stdout: new PassThrough(), stderr: new PassThrough(), pid: 3333,
+        kill: () => { queueMicrotask(() => proc.emit("close", 1)); return true; },
+      });
+      return proc;
+    }, path.resolve("C:/tmp/ready-timeout.db"), undefined, 30);
+    await expect(client.call("dashboard", {})).rejects.toThrow(/tempo limite/);
+  });
+
+  it("não repete spawn em ENOENT mesmo em comando somente leitura", async () => {
+    let spawns = 0;
+    const client = new CoreClient(path.resolve("C:/workspace/pmal"), () => {
+      spawns += 1;
+      const proc = new EventEmitter() as ChildProcessWithoutNullStreams;
+      Object.assign(proc, {
+        stdin: new Writable({ write(_c, _e, cb) { cb(); } }),
+        stdout: new PassThrough(), stderr: new PassThrough(), kill: () => true,
+      });
+      queueMicrotask(() => proc.emit("error", Object.assign(new Error("spawn"), { code: "ENOENT" })));
+      return proc;
+    }, path.resolve("C:/tmp/enoent.db"), undefined, 5_000, { kind: "python", executable: "python-inexistente" });
+    await expect(client.call("dashboard", {})).rejects.toThrow(/Python >= 3\.12/);
+    expect(spawns).toBe(1);
+  });
 });
