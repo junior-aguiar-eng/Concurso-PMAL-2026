@@ -187,6 +187,10 @@ def _dispatch(
                     "live_evidence_required",
                     f"Campos obrigatórios ausentes: {', '.join(sorted(missing))}.",
                 )
+            job_id = str(payload["job_id"])
+            job = connection.execute("SELECT status FROM generation_jobs WHERE id = ?", (job_id,)).fetchone()
+            if job is None or job[0] != "prepared":
+                raise GenerationError("invalid_live_evidence", "Evidência ao vivo não pode ser vinculada.")
             try:
                 result = register_live_evidence(
                     str(payload["url"]), str(payload["locator"]),
@@ -195,7 +199,7 @@ def _dispatch(
                 )
             except SourcePolicyError as error:
                 raise DomainError("live_source_policy", str(error)) from error
-            GenerationService(connection).attach_live(str(payload["job_id"]), result.id)
+            GenerationService(connection).attach_live(job_id, result.id)
             return result
         if command == "commit-generated-question":
             draft = payload.get("draft")

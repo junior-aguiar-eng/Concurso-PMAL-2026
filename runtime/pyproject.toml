@@ -19,5 +19,5 @@ dev = [
 packages = ["src/pmal_study"]
 
 [tool.pytest.ini_options]
-addopts = "-ra --basetemp=tmp/pytest"
+addopts = "-ra"
 testpaths = ["tests"]
